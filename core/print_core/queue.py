@@ -120,6 +120,9 @@ class PrintQueue:
             for job in list(self.jobs):
                 if self._stop.is_set():
                     break
+                # 用户可能在这一轮里把它从队列里删掉了
+                if job not in self.jobs:
+                    continue
                 # 暂停点：等继续
                 while not self._pause.wait(0.2):
                     if self._stop.is_set():

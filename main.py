@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """PDF 内嵌编辑助手 —— 入口。
 
-两种启动方式：
+三种启动方式：
 - pdf-editor 文件.pdf        打开编辑器
 - pdf-editor --print         直接开批量打印窗口（不加载页面管理，启动更快）
+- pdf-editor --rename        直接开批量重命名窗口
 """
 import argparse
 import os
@@ -26,6 +27,9 @@ def _parse_args(argv=None):
     parser.add_argument(
         '--print', action='store_true',
         help='直接打开批量打印窗口（不启动页面管理）')
+    parser.add_argument(
+        '--rename', action='store_true',
+        help='直接打开批量重命名窗口（不启动页面管理）')
     return parser.parse_args(argv)
 
 
@@ -47,6 +51,13 @@ def _run_batch_print():
     window.run()
 
 
+def _run_rename():
+    """独立批量重命名：只用文件选择和命名规则，也用不到 PyMuPDF。"""
+    from gui.rename_window import RenameWindow
+    window = RenameWindow()
+    window.run()
+
+
 def main(argv=None):
     args = _parse_args(argv)
     if args.backend:
@@ -54,6 +65,9 @@ def main(argv=None):
 
     if args.print:
         _run_batch_print()
+        return
+    if args.rename:
+        _run_rename()
         return
 
     from gui.main_window import MainWindow

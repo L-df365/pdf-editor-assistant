@@ -35,6 +35,7 @@ COLUMNS = (
     ('状态', 75),
     ('↑', 26),
     ('↓', 26),
+    ('×', 30),
 )
 
 #: 队列排序方式
@@ -46,9 +47,10 @@ SORT_MODES = (
     ('type', '类型'),
 )
 
-#: 上下移动两列在表格里的位置（最后两列，从 0 起数）
-UP_COLUMN = len(COLUMNS) - 2
-DOWN_COLUMN = len(COLUMNS) - 1
+#: 上下、删除在表格里的位置（都靠右端，从 0 起数）
+UP_COLUMN = len(COLUMNS) - 3
+DOWN_COLUMN = len(COLUMNS) - 2
+REMOVE_COLUMN = len(COLUMNS) - 1
 
 #: 文件夹展开的限制
 MAX_FOLDER_FILES = 500
@@ -166,6 +168,7 @@ class BatchPrintWindow:
         vsb.grid(row=1, column=1, sticky='ns')
         self.tree.bind('<Double-1>', lambda e: self._edit_selected())
         self.tree.bind('<Button-1>', self._on_tree_click)
+        self.tree.bind('<Delete>', self._on_delete_key)
         self.tree.tag_configure('failed', foreground=DANGER)
         self.tree.tag_configure('done', foreground=INK_3)
         self.tree.tag_configure('picked', foreground=ACCENT)
@@ -354,12 +357,12 @@ class BatchPrintWindow:
         return stat.st_size if mode == 'size' else stat.st_mtime
 
     def _on_tree_click(self, event):
-        """点表格：最后两列是上下箭头，用来手动调顺序。"""
+        """点表格：右侧三列分别是上移、下移、删除。"""
         column = self.tree.identify_column(event.x)
         if not column:
             return
         index = int(column.replace('#', '')) - 1
-        if index not in (UP_COLUMN, DOWN_COLUMN):
+        if index not in (UP_COLUMN, DOWN_COLUMN, REMOVE_COLUMN):
             return
         iid = self.tree.identify_row(event.y)
         if not iid:
@@ -367,6 +370,9 @@ class BatchPrintWindow:
         job = self._rows.get(iid)
         if job is None:
             return
+        if index == REMOVE_COLUMN:
+            self._remove_job(job)
+            return 'break'
         self._move_job(job, -1 if index == UP_COLUMN else 1)
         return 'break'
 
@@ -386,13 +392,50 @@ class BatchPrintWindow:
         self._refresh_rows()
         self._log('{} → 第 {} 位'.format(job.name, target + 1))
 
+    def _on_delete_key(self, event=None):
+        """Delete 键：删掉当前选中的文件。"""
+        selection = self.tree.selection()
+        if not selection:
+            return
+        jobs = [self._rows[iid] for iid in selection if iid in self._rows]
+        self._remove_jobs(jobs)
+        return 'break' if jobs else None
+
+    def _remove_jobs(self, jobs):
+        """把一批文件从队列里摘掉。
+
+        正在准备/提交/打印的那一份不能删（删掉它文件还在打）；
+        排队里的删掉之后，队列线程会在下一轮跳过。
+        """
+        removed = []
+        blocked = []
+        for job in jobs:
+            if job not in self.queue.jobs:
+                continue
+            if job.state in (PrintState.PREPARING,
+                             PrintState.SUBMITTING,
+                             PrintState.PRINTING):
+                blocked.append(job.name)
+                continue
+            self.queue.remove(job)
+            removed.append(job)
+        if blocked:
+            toast(self.root, '正在打印：{}'.format('、'.join(blocked[:3])),
+                  'warn')
+        if not removed:
+            return []
+        self._log('已移除 {} 个文件'.format(len(removed)))
+        self._refresh_rows()
+        return removed
+
+    def _remove_job(self, job):
+        """删掉单个文件（× 列或 Delete 键）。"""
+        return bool(self._remove_jobs([job]))
+
     def _remove_selected(self):
         selection = self.tree.selection()
-        for iid in selection:
-            job = self._rows.get(iid)
-            if job is not None:
-                self.queue.remove(job)
-        self._refresh_rows()
+        jobs = [self._rows[iid] for iid in selection if iid in self._rows]
+        self._remove_jobs(jobs)
 
     def _clear_queue(self):
         self.queue.clear()
@@ -430,7 +473,7 @@ class BatchPrintWindow:
                                                               '默认'),
                         {'one': '单面', 'long': '双面长边',
                          'short': '双面短边'}.get(options.duplex, '默认'),
-                        job.state_text, up, down),
+                        job.state_text, up, down, '×'),
                 tags=('failed',) if job.state == PrintState.FAILED
                 else (('done',) if job.state == PrintState.DONE else ()))
         total = len(self.queue.jobs)
