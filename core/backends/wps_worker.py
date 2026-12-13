@@ -8,15 +8,146 @@
 退出码：0 成功，1 转换失败，2 参数错误。
 """
 
+import fcntl
 import os
+import shlex
+import shutil
 import sys
+import tempfile
 import traceback
 
 WRITER_EXTS = {'.docx', '.doc', '.odt', '.rtf', '.txt'}
 CALC_EXTS = {'.xlsx', '.xls', '.ods'}
 IMPRESS_EXTS = {'.pptx', '.ppt', '.odp'}
 
+# WPS 整合模式（prome_fushion）下 pywpsrpc 的非嵌入式 RPC 拿不到
+# Application 对象（HRESULT=0x80000008）。规避办法是让“自动化进程”
+# 单独看到一份多组件模式的配置；桌面上的 WPS 与用户真实配置不动。
+_MODE_KEY = r'wpsoffice\Application%20Settings\AppComponentMode'
+_FUSION = 'prome_fushion'
+_INDEPENDENT = 'prome_independ'
+
 _qapp = None
+
+
+def _real_config_path():
+    return os.path.join(os.path.expanduser('~'), '.config',
+                        'Kingsoft', 'Office.conf')
+
+
+def _read_component_mode():
+    try:
+        with open(_real_config_path(), encoding='utf-8',
+                  errors='surrogateescape') as f:
+            lines = f.readlines()
+    except OSError:
+        return None
+    section = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            section = stripped[1:-1]
+        elif section == '6.0' and line.startswith(_MODE_KEY + '='):
+            return line.split('=', 1)[1].strip()
+    return None
+
+
+def _set_component_mode(path, mode):
+    """只改 [6.0] 里的 AppComponentMode，不碰 AppComponentModeInstall。"""
+    try:
+        with open(path, encoding='utf-8', errors='surrogateescape') as f:
+            lines = f.readlines()
+    except OSError:
+        lines = []
+
+    section_line = None
+    section = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            section = stripped[1:-1]
+            if section == '6.0':
+                section_line = i
+            continue
+        if section == '6.0' and line.startswith(_MODE_KEY + '='):
+            if line.split('=', 1)[1].strip() == mode:
+                return
+            lines[i] = _MODE_KEY + '=' + mode + '\n'
+            break
+    else:
+        if section_line is None:
+            lines.append('\n[6.0]\n')
+            section_line = len(lines) - 1
+        lines.insert(section_line + 1, _MODE_KEY + '=' + mode + '\n')
+
+    with open(path, 'w', encoding='utf-8', errors='surrogateescape') as f:
+        f.writelines(lines)
+
+
+def _prepare_compat_env():
+    """一次性准备转换专用配置与三个启动包装脚本，返回 bin 目录。
+
+    只有 WPS 自动化子进程会看到这份 HOME；Python worker 自己的环境
+    完全不变，也不需要每次转换复制配置。
+    """
+    base = os.path.join(os.path.expanduser('~'), '.cache',
+                        'pdf-editor-assistant', 'wps-convert')
+    home = os.path.join(base, 'home')
+    bindir = os.path.join(base, 'bin')
+    conf = os.path.join(home, '.config', 'Kingsoft', 'Office.conf')
+    os.makedirs(base, exist_ok=True)
+
+    with open(os.path.join(base, '.lock'), 'a+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not os.path.exists(conf):
+            staging = tempfile.mkdtemp(prefix='profile-', dir=base)
+            source = os.path.join(os.path.expanduser('~'),
+                                  '.config', 'Kingsoft')
+            target = os.path.join(staging, '.config', 'Kingsoft')
+            if os.path.isdir(source):
+                shutil.copytree(source, target, dirs_exist_ok=True)
+            else:
+                os.makedirs(target, exist_ok=True)
+            _set_component_mode(os.path.join(target, 'Office.conf'),
+                                _INDEPENDENT)
+            if os.path.exists(home):
+                shutil.rmtree(home)
+            os.rename(staging, home)
+        else:
+            # WPS 可能把专用配置写回整合模式，每次转换前廉价校正一次。
+            _set_component_mode(conf, _INDEPENDENT)
+
+        os.makedirs(bindir, exist_ok=True)
+        for name in ('wps', 'et', 'wpp'):
+            wrapper = os.path.join(bindir, name)
+            exe = shutil.which(name) or os.path.join('/usr/bin', name)
+            content = ('#!/bin/bash\n'
+                       'export HOME={}\n'
+                       'exec {} "$@"\n').format(shlex.quote(home),
+                                                shlex.quote(exe))
+            try:
+                with open(wrapper, encoding='utf-8') as f:
+                    if f.read() == content:
+                        continue
+            except OSError:
+                pass
+            with open(wrapper, 'w', encoding='utf-8') as f:
+                f.write(content)
+            os.chmod(wrapper, 0o755)
+
+    return bindir
+
+
+def _apply_compat_path(rpc, component):
+    """整合模式下把自动化进程指向专用配置；其他模式保持原样。"""
+    if _read_component_mode() != _FUSION:
+        return
+    try:
+        wrapper = os.path.join(_prepare_compat_env(), component)
+        if os.path.exists(wrapper):
+            rpc.setProcessPath(wrapper)
+    except Exception as exc:
+        sys.stderr.write('WPS 兼容模式设置失败: {}\n'.format(exc))
 
 
 def _silence_writer(app, wpsapi):
@@ -71,6 +202,7 @@ def _convert_writer(src, dst, pidfile, target='pdf'):
 
     hr, rpc = createWpsRpcInstance()
     _check(hr, 'createWpsRpcInstance')
+    _apply_compat_path(rpc, 'wps')
     hr, app = rpc.getWpsApplication()
     _check(hr, 'getWpsApplication')
     _save_process_pid(rpc, pidfile)
@@ -110,6 +242,7 @@ def _convert_calc(src, dst, pidfile):
 
     hr, rpc = createEtRpcInstance()
     _check(hr, 'createEtRpcInstance')
+    _apply_compat_path(rpc, 'et')
     hr, app = rpc.getEtApplication()
     _check(hr, 'getEtApplication')
     _save_process_pid(rpc, pidfile)
@@ -143,6 +276,7 @@ def _convert_impress(src, dst, pidfile):
 
     hr, rpc = createWppRpcInstance()
     _check(hr, 'createWppRpcInstance')
+    _apply_compat_path(rpc, 'wpp')
     hr, app = rpc.getWppApplication()
     _check(hr, 'getWppApplication')
     _save_process_pid(rpc, pidfile)

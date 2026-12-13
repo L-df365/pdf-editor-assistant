@@ -1,9 +1,11 @@
 import importlib.util
 import os
+import random
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from .base import ConversionBackend
@@ -16,6 +18,73 @@ WPS_LIB_DIRS = (
 )
 
 CONVERT_TIMEOUT = 180
+
+
+def _start_virtual_display(env):
+    """开一个只给本次转换用的 Xvfb 屏幕，WPS 窗口不会出现在桌面。
+
+    不用 xvfb-run：它在部分机器上会因为 Xauthority 权限直接失败。
+    """
+    xvfb = shutil.which('Xvfb')
+    if not xvfb:
+        return None
+
+    for _ in range(50):
+        number = random.randint(100, 999)
+        if (not os.path.exists('/tmp/.X11-unix/X{}'.format(number))
+                and not os.path.exists('/tmp/.X{}-lock'.format(number))):
+            break
+    else:
+        raise RuntimeError('找不到空闲的 Xvfb 显示号')
+
+    display = ':{}'.format(number)
+    log = tempfile.NamedTemporaryFile(prefix='pdf_edit_xvfb_',
+                                      suffix='.log', delete=False)
+    log.close()
+    log_file = open(log.name, 'wb')
+    try:
+        server = subprocess.Popen(
+            [xvfb, display, '-screen', '0', '1280x1024x24',
+             '-nolisten', 'tcp'],
+            stdout=log_file, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    finally:
+        log_file.close()
+    try:
+        socket_path = '/tmp/.X11-unix/X{}'.format(number)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if os.path.exists(socket_path):
+                env['DISPLAY'] = display
+                env.pop('WAYLAND_DISPLAY', None)
+                env.pop('XAUTHORITY', None)
+                return server, log.name
+            if server.poll() is not None:
+                raise RuntimeError('Xvfb 启动失败')
+            time.sleep(0.05)
+        raise RuntimeError('Xvfb 启动超时')
+    except Exception:
+        _stop_virtual_display((server, log.name))
+        raise
+
+
+def _stop_virtual_display(info):
+    if not info:
+        return
+    server, log_path = info
+    try:
+        os.killpg(server.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        server.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.remove(log_path)
+    except OSError:
+        pass
 
 
 def find_wps_lib_dir():
@@ -82,7 +151,7 @@ class PyWpsRpcBackend(ConversionBackend):
     def is_available(self):
         return (importlib.util.find_spec('pywpsrpc') is not None
                 and find_wps_lib_dir() is not None
-                and shutil.which('xvfb-run') is not None)
+                and shutil.which('Xvfb') is not None)
 
     def unavailable_reason(self):
         if not self.suite_installed():
@@ -91,8 +160,8 @@ class PyWpsRpcBackend(ConversionBackend):
             return '转换支持还没准备好（应用会自动补上）'
         if find_wps_lib_dir() is None:
             return '未找到 WPS Office 的 RPC 库（librpcwpsapi_sysqt5.so）'
-        if shutil.which('xvfb-run') is None:
-            return '缺少 xvfb-run（用于完全静默转换）'
+        if shutil.which('Xvfb') is None:
+            return '缺少 Xvfb（用于完全静默转换）'
         return '未知原因'
 
     def convert_to_pdf(self, input_path, output_dir=None):
@@ -134,28 +203,18 @@ class PyWpsRpcBackend(ConversionBackend):
         cmd = [sys.executable, worker,
                os.path.abspath(input_path), output_path, pidfile, target]
 
-        # WPS 是 GUI 程序。始终放进独立的 Xvfb 虚拟屏幕，
-        # 这样启动动画/窗口只画在虚拟屏幕上，用户桌面不会闪现。
-        xvfb_run = shutil.which('xvfb-run')
-        if xvfb_run:
-            cmd = [xvfb_run, '-a',
-                   '-s', '-screen 0 1280x1024x24',
-                   '--'] + cmd
-        elif not (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')):
-            raise RuntimeError(
-                'WPS 静默转换需要 xvfb-run 或图形会话，'
-                '请安装 xvfb（apt install xvfb）')
-
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-            start_new_session=True,
-        )
-
+        # WPS 是 GUI 程序。放进本次转换专用的 Xvfb 虚拟屏幕，
+        # 启动动画和窗口只画在虚拟屏幕上，用户桌面不会闪现。
+        display = _start_virtual_display(env)
         try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                start_new_session=True,
+            )
             try:
                 stdout, stderr = proc.communicate(timeout=CONVERT_TIMEOUT)
             except subprocess.TimeoutExpired:
@@ -172,6 +231,7 @@ class PyWpsRpcBackend(ConversionBackend):
                         CONVERT_TIMEOUT, os.path.basename(input_path)))
         finally:
             _kill_wps_process(pidfile)
+            _stop_virtual_display(display)
             try:
                 os.remove(pidfile)
             except OSError:
