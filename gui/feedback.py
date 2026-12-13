@@ -225,6 +225,35 @@ class ConfirmPanel(Sheet):
         return bool(panel.wait(parent))
 
 
+class InputPanel(Sheet):
+    """单行输入卡片：水印文字这类只要一个字符串的场合。"""
+
+    def __init__(self, parent, title, body, default='', confirm_text='确定'):
+        super().__init__(parent, title, body)
+        self._value = tk.StringVar(value=default)
+        entry = ttk.Entry(self.body_frame, textvariable=self._value,
+                          font=font('body'))
+        entry.pack(fill='x', pady=(4, 0))
+        entry.focus_set()
+        entry.select_range(0, 'end')
+        entry.bind('<Return>', lambda e: self._confirm())
+        FlatButton(self.button_frame, confirm_text, command=self._confirm,
+                   variant='primary', bg=PAPER).pack(side='right', padx=(0, 8),
+                                                     pady=2)
+        FlatButton(self.button_frame, '取消', command=self._cancel,
+                   variant='ghost', bg=PAPER).pack(side='right', pady=2)
+
+    def _confirm(self):
+        self.result = self._value.get().strip()
+        self.destroy()
+
+    @staticmethod
+    def ask(parent, title, body, default='', confirm_text='确定'):
+        panel = InputPanel(parent, title, body, default, confirm_text)
+        result = panel.wait(parent)
+        return result if isinstance(result, str) and result else None
+
+
 class ErrorPanel(Sheet):
     """错误：说清发生了什么 + 怎么修，原始信息收进「诊断详情」。"""
 

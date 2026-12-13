@@ -8,12 +8,14 @@ import threading
 
 from core.backends import installer
 from core.pdf_document import PDFDocument
-from core.settings import load_backend, load_recent, save_backend
+from core.settings import (load_backend, load_flag, load_recent, save_backend,
+                           save_flag)
 from core.log import ensure_log, record
 from gui.backend_dialog import BackendDialog
 from core import formats, naming
 from core.settings import push_recent
-from gui.feedback import ConfirmPanel, ErrorPanel, InfoPanel, toast
+from gui.feedback import (ConfirmPanel, ErrorPanel, InfoPanel, InputPanel,
+                          toast)
 from gui.empty_state import EmptyState
 from gui.file_sheet import FileSheet
 from gui.insert_sheet import InsertSheet
@@ -82,7 +84,8 @@ class MainWindow:
         """
         bar = ttk.Frame(self.root, style='Surface.TFrame')
         bar.pack(fill='x')
-        ttk.Separator(self.root, orient='horizontal').pack(fill='x')
+        self._top_separator = ttk.Separator(self.root, orient='horizontal')
+        self._top_separator.pack(fill='x')
 
         self._menu_items = {}
         for label, builder in (('文件', self._menu_file),
@@ -106,6 +109,48 @@ class MainWindow:
         self._save_button = FlatButton(
             bar, '保存', command=self.save_pdf, variant='primary', bg=SURFACE)
         self._save_button.pack(side='right', padx=(0, 4), pady=6)
+
+        self._build_markup_bar()
+
+    # ------------------------------------------------------------------
+    # 标注栏：WPS 式的第二行功能区，只放"在页面上加一层"的动作。
+    # 和「插入」（把外部文件变成页面）分开，逻辑上一眼能分清。
+    # ------------------------------------------------------------------
+
+    def _build_markup_bar(self):
+        bar = ttk.Frame(self.root, style='Surface.TFrame')
+        self._markup_bar = bar
+        self._markup_visible = load_flag('markup_bar', default=True)
+
+        def action(text, command, icon='', variant='secondary'):
+            btn = FlatButton(bar, text, command=command, icon=icon,
+                             variant=variant, bg=SURFACE)
+            btn.pack(side='left', padx=(2, 0), pady=4)
+            return btn
+
+        action('贴图', self.add_image_overlay_from_file, icon='▣')
+        action('截图', self.add_image_overlay_from_clipboard, icon='✂')
+        action('水印', self.add_watermark, icon='◨')
+        action('页码', self.add_page_numbers, icon='#')
+        action('标注列表', self._show_overlay_list, icon='☰')
+        # 压平是交付动作，放最右，和"加一层"的按钮拉开距离
+        action('压平交付', self.flatten_pdf, icon='▤', variant='primary')
+        FlatButton(bar, '×', command=self.toggle_markup_bar,
+                   variant='ghost', bg=SURFACE, width=26).pack(
+                       side='right', padx=(0, 8), pady=4)
+
+        if self._markup_visible:
+            bar.pack(fill='x', before=self._top_separator)
+
+    def toggle_markup_bar(self):
+        """显示 / 隐藏标注栏，并记住选择。"""
+        self._markup_visible = not self._markup_visible
+        bar = self._markup_bar
+        if self._markup_visible:
+            bar.pack(fill='x', before=self._top_separator)
+        else:
+            bar.pack_forget()
+        save_flag('markup_bar', self._markup_visible)
 
     def _open_top_menu(self, builder, button):
         """点顶栏的文字项：弹出菜单浮层（浮层实例复用，不再每次重建）。"""
@@ -133,6 +178,7 @@ class MainWindow:
             ('打印…', self.print_document, accel_label('Ctrl+P')),
             ('批量打印…', self.open_batch_print),
             ('拆分文件…', self.split_document),
+            ('压平为交付版…', self.flatten_pdf),
             None,
             ('瀑布流视图', lambda: self.preview.set_view('flow'),
              accel_label('Ctrl+Shift+V')),
@@ -155,6 +201,9 @@ class MainWindow:
     def _menu_settings(self):
         return build([
             ('转换后端…', self._open_backend_dialog, accel_label('Ctrl+,')),
+            None,
+            ('显示 / 隐藏标注栏', self.toggle_markup_bar,
+             '', '', False, True),
         ])
 
     def _menu_help(self):
@@ -219,6 +268,7 @@ class MainWindow:
             [('打开 PDF', 'Ctrl+O'),
              ('保存 / 另存为', 'Ctrl+S / Ctrl+Shift+S'),
              ('插入文件', 'Ctrl+I'),
+             ('粘贴截图为贴图', 'Ctrl+V'),
              ('撤销 / 重做', 'Ctrl+Z / Ctrl+Shift+Z'),
              ('顺时针 / 逆时针旋转', 'Ctrl+R / Ctrl+Shift+R'),
              ('删除当前页', 'Delete'),
@@ -286,7 +336,10 @@ class MainWindow:
             on_redo=self.redo,
             on_print=self.print_current_page,
             on_split=lambda: self._split_pages(),
-            on_page_change=self._on_page_select)
+            on_page_change=self._on_page_select,
+            on_overlay_move=self._move_overlay,
+            on_overlay_select=self._select_overlay,
+            on_overlay_delete=self._delete_overlay)
         self.preview.pack(fill='both', expand=True)
         paned.add(right_frame, weight=1)
         self._show_empty(True)
@@ -762,7 +815,16 @@ class MainWindow:
         bind('<Control-Y>', lambda e: self.redo())
         bind('<Control-q>', lambda e: self._on_close())
         bind('<Control-Q>', lambda e: self._on_close())
+        bind('<Control-v>', self._paste_clipboard_image)
+        bind('<Control-V>', self._paste_clipboard_image)
         bind('<Delete>', self._on_delete_key)
+
+    def _paste_clipboard_image(self, event=None):
+        """Ctrl+V：焦点在输入框时留给文本粘贴，否则当作贴图。"""
+        widget = self.root.focus_get()
+        if isinstance(widget, (tk.Entry, tk.Text, ttk.Entry)):
+            return
+        self.add_image_overlay_from_clipboard()
 
     def _poll_tasks(self):
         """工作线程只投递结果，由主线程统一消费（避免跨线程操作 Tk）。"""
@@ -778,6 +840,10 @@ class MainWindow:
     def _on_delete_key(self, event=None):
         widget = self.root.focus_get()
         if isinstance(widget, (tk.Entry, tk.Text, ttk.Entry)):
+            return
+        # 有选中的覆盖层就先删它；没选中才删整页
+        if getattr(self.preview, '_selected_overlay', None):
+            self.preview.delete_selected_overlay()
             return
         self.delete_current_page()
 
@@ -1110,6 +1176,193 @@ class MainWindow:
 
     def delete_current_page(self):
         self._on_delete_page(self.current_page)
+
+    # ---------- 覆盖层（贴图 / 水印 / 页码）与压平 ----------
+
+    def _default_overlay_rect(self, width_ratio=0.5, height_ratio=0.25):
+        """覆盖层的初始矩形：页面中央的一块，之后用户自己拖到目标位置。"""
+        page_w, page_h = self.doc.get_page_size(self.current_page)
+        w, h = page_w * width_ratio, page_h * height_ratio
+        x = (page_w - w) / 2
+        y = (page_h - h) / 2
+        return (x, y, x + w, y + h)
+
+    def _after_overlay_change(self, message):
+        """覆盖层改动后：刷新预览、缩略图和撤销按钮。"""
+        self._show_page(self.current_page)
+        self.thumb_panel.refresh_page(self.current_page)
+        self._refresh_undo_buttons()
+        self._update_title()
+        if message:
+            toast(self.root, message, 'ok')
+
+    def _show_overlay_list(self):
+        """列出当前页的标注：每一项都能单独定位或删除，不必先按 Delete。"""
+        if not self.doc.doc:
+            toast(self.root, '请先打开 PDF', 'warn')
+            return
+        items = self.doc.overlays.for_page(self.current_page)
+        if not items:
+            toast(self.root, '当前页还没有标注', 'info')
+            return
+        rows = []
+        for index, overlay in enumerate(items, 1):
+            name = {'image': '贴图', 'text': '文字'}.get(overlay.kind, overlay.kind)
+            label = '{}：{}'.format(name, overlay.label or overlay.text or '未命名')
+            rows.append(('{} {}'.format(index, label),
+                         lambda oid=overlay.id: self._locate_overlay(oid)))
+            # 单项删除放在标注列表里，用户不用先猜"点一下再按 Delete"
+            rows.append(('删除第 {} 项：{}'.format(index, label),
+                         lambda oid=overlay.id: self._delete_overlay(oid),
+                         '', '', True))
+        rows.append(None)
+        rows.append(('删除本页全部标注', self._clear_page_overlays,
+                     '', '', True))
+        menu = MenuPopover(self.root, build(rows))
+        self._more_menu = menu   # 保活，避免浮层被 GC
+        menu.show(self.root.winfo_pointerx(), self.root.winfo_pointery() + 8)
+
+    def _locate_overlay(self, overlay_id):
+        """选中一个标注：预览高亮它，随后可拖动或按 Delete 删除。"""
+        self.preview.select_overlay(overlay_id)
+
+    def _clear_page_overlays(self):
+        ok = ConfirmPanel.ask(
+            self.root, '删除本页标注',
+            '会删掉当前页的所有贴图、水印和页码标注，正文不受影响。',
+            confirm_text='删除', danger=True)
+        if not ok:
+            return
+        for overlay in list(self.doc.overlays.for_page(self.current_page)):
+            self.doc.remove_overlay(overlay.id)
+        self.preview.clear_overlay_selection()
+        self._after_overlay_change('已清空本页标注')
+
+    def _select_overlay(self, overlay_id):
+        """选中覆盖层的通知（高亮由预览面板自己处理）。"""
+        pass
+
+    def _move_overlay(self, overlay_id, rect):
+        try:
+            self.doc.update_overlay(overlay_id, rect=rect)
+            self._after_overlay_change('已移动覆盖层')
+        except Exception as exc:
+            record('overlay', '移动覆盖层失败', exc)
+            ErrorPanel.show(self.root, '移动失败',
+                            '覆盖层没能移到新位置。', detail=str(exc))
+
+    def _delete_overlay(self, overlay_id):
+        try:
+            if self.doc.remove_overlay(overlay_id):
+                self._after_overlay_change('已删除覆盖层')
+        except Exception as exc:
+            record('overlay', '删除覆盖层失败', exc)
+            ErrorPanel.show(self.root, '删除失败',
+                            '覆盖层没能删除。', detail=str(exc))
+
+    def add_image_overlay_from_file(self):
+        """从文件导入图片贴图。"""
+        if not self.doc.doc:
+            toast(self.root, '请先打开 PDF', 'warn')
+            return
+        path = filedialog.askopenfilename(
+            parent=self.root, title='选择要贴入的图片',
+            filetypes=[('图片文件', '*.png *.jpg *.jpeg *.bmp *.gif'),
+                       ('所有文件', '*.*')])
+        if not path:
+            return
+        try:
+            self.doc.add_image_overlay(
+                self.current_page, self._default_overlay_rect(0.4, 0.3),
+                path=path)
+        except Exception as exc:
+            record('overlay', '导入图片贴图失败', exc)
+            ErrorPanel.show(self.root, '贴图失败',
+                            '图片没能贴进 PDF。', detail=str(exc))
+            return
+        # 贴图已经写进文档：之后的预览刷新失败不能误报"贴图失败"
+        self._after_overlay_change('图片已贴上，拖动边框可调整位置')
+
+    def add_image_overlay_from_clipboard(self):
+        """把剪贴板里的截图贴进 PDF。"""
+        if not self.doc.doc:
+            toast(self.root, '请先打开 PDF', 'warn')
+            return
+        from core.overlay import clipboard_image
+        image = clipboard_image(self.root)
+        if image is None or not hasattr(image, 'size'):
+            toast(self.root, '剪贴板里没有图片', 'warn')
+            return
+        try:
+            self.doc.add_image_overlay(
+                self.current_page, self._default_overlay_rect(0.4, 0.3),
+                image=image, label='截图')
+        except Exception as exc:
+            record('overlay', '截图贴图失败', exc)
+            ErrorPanel.show(self.root, '贴图失败',
+                            '截图没能贴进 PDF。', detail=str(exc))
+            return
+        # 与文件导入同理：贴图成功后刷新失败不再误报
+        self._after_overlay_change('截图已贴上，拖动边框可调整位置')
+
+    def add_watermark(self):
+        """给当前页加水印。"""
+        if not self.doc.doc:
+            toast(self.root, '请先打开 PDF', 'warn')
+            return
+        text = InputPanel.ask(self.root, '添加水印',
+                              '输入水印文字（贴上去后可拖动调整位置）',
+                              default='内部资料')
+        if not text:
+            return
+        try:
+            self.doc.add_watermark(
+                self.current_page, self._default_overlay_rect(0.7, 0.15), text)
+            self._after_overlay_change('水印已添加')
+        except Exception as exc:
+            record('overlay', '添加水印失败', exc)
+            ErrorPanel.show(self.root, '添加失败',
+                            '水印没能加上。', detail=str(exc))
+
+    def add_page_numbers(self):
+        """给整份文档加页码。"""
+        if not self.doc.doc:
+            toast(self.root, '请先打开 PDF', 'warn')
+            return
+        try:
+            added = self.doc.add_page_numbers(start=1)
+            self._after_overlay_change('已给 {} 页加上页码'.format(len(added)))
+        except Exception as exc:
+            record('overlay', '添加页码失败', exc)
+            ErrorPanel.show(self.root, '添加失败',
+                            '页码没能加上。', detail=str(exc))
+
+    def flatten_pdf(self):
+        """压平交付：不可逆，必须二次确认。"""
+        if not self.doc.doc:
+            toast(self.root, '请先打开 PDF', 'warn')
+            return
+        ok = ConfirmPanel.ask(
+            self.root, '压平为交付版',
+            '压平会把所有贴图、水印、页码永久画进页面，文字将无法编辑、搜索或复制。\n'
+            '原工程版不会改动，压平结果会另存为一个新文件。',
+            confirm_text='选择保存位置', danger=True)
+        if not ok:
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root, title='保存压平后的交付版',
+            defaultextension='.pdf',
+            filetypes=[('PDF 文件', '*.pdf')],
+            initialfile='交付版.pdf')
+        if not path:
+            return
+        try:
+            self.doc.flatten(path, dpi=200)
+            toast(self.root, '压平完成，已保存交付版', 'ok')
+        except Exception as exc:
+            record('overlay', '压平失败', exc)
+            ErrorPanel.show(self.root, '压平失败',
+                            '交付版没能生成。', detail=str(exc))
 
     # ---------- 插入文件 ----------
 

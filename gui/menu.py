@@ -80,8 +80,27 @@ class MenuPopover:
         self._ensure_built()
         self._render()
         self._win.update_idletasks()
-        width = self._win.winfo_reqwidth()
-        height = self._win.winfo_reqheight()
+        # 记住相对顶层窗口的偏移：窗口移动时浮层要跟着走，
+        # 否则菜单会留在屏幕原地，看起来像"不跟页面走"。
+        try:
+            top = self.parent.winfo_toplevel()
+            self._follow_top = top
+            self._rel_x = x - top.winfo_rootx()
+            self._rel_y = y - top.winfo_rooty()
+            if not getattr(self, '_follow_bound', False):
+                top.bind('<Configure>', self._follow_parent, add='+')
+                self._follow_bound = True
+        except (tk.TclError, AttributeError):
+            self._follow_top = None
+        self._place(x, y)
+        self._win.deiconify()
+        self._win.focus_set()
+        self._install_dismiss_handler()
+
+    def _place(self, x, y):
+        """把浮层放到屏幕坐标，必要时避开屏幕边缘。"""
+        width = self._win.winfo_width() or self._win.winfo_reqwidth()
+        height = self._win.winfo_height() or self._win.winfo_reqheight()
         screen_w = self._win.winfo_screenwidth()
         screen_h = self._win.winfo_screenheight()
         if x + width > screen_w - 8:
@@ -89,9 +108,21 @@ class MenuPopover:
         if y + height > screen_h - 8:
             y = max(8, y - height)
         self._win.geometry('+{}+{}'.format(x, y))
-        self._win.deiconify()
-        self._win.focus_set()
-        self._install_dismiss_handler()
+
+    def _follow_parent(self, event=None):
+        """顶层窗口移动 / 缩放时，把浮层同步到相对位置。"""
+        if self._win is None:
+            return
+        try:
+            if not self._win.winfo_ismapped():
+                return
+            top = getattr(self, '_follow_top', None)
+            if top is None:
+                return
+            self._place(top.winfo_rootx() + self._rel_x,
+                        top.winfo_rooty() + self._rel_y)
+        except tk.TclError:
+            pass
 
     def _ensure_built(self):
         if self._win is not None:

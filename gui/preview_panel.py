@@ -41,11 +41,19 @@ class PreviewPanel:
 
     def __init__(self, parent, on_rotate=None, on_delete=None,
                  on_insert=None, on_export=None, on_undo=None, on_redo=None,
-                 on_print=None, on_split=None, on_page_change=None):
+                 on_print=None, on_split=None, on_page_change=None,
+                 on_overlay_move=None, on_overlay_select=None,
+                 on_overlay_delete=None):
         self.frame = ttk.Frame(parent, style='Surface.TFrame')
         self.current_photo = None
         self._last_doc = None
         self._last_page = 0
+        self._overlay_handles = {}     # overlay_id → canvas item id
+        self._selected_overlay = None
+        self._overlay_drag = None
+        self.on_overlay_move = on_overlay_move
+        self.on_overlay_select = on_overlay_select
+        self.on_overlay_delete = on_overlay_delete
         self._view = self.VIEW_FLOW
         self._mode = 'fit-width'      # fit-width / fit-page / 手动缩放值
         self._zoom = 100              # 手动缩放（以适应状态为 100% 基准）
@@ -342,6 +350,21 @@ class PreviewPanel:
 
     def _popup_menu(self, event):
         page = self._last_page
+        # 右键正好落在某个覆盖层上时先选中它：这样菜单里的「删除此标注」
+        # 直接指向右键的那个，不用用户先左键点一下再右键。
+        hit_id, _ = self._overlay_at(event)
+        if hit_id is not None:
+            self._select_overlay(hit_id)
+        doc = self._last_doc
+        selected = self._selected_overlay
+        label = '删除选中的覆盖层'
+        if selected is not None and doc is not None \
+                and hasattr(doc, 'overlays'):
+            overlay = doc.overlays.get(selected)
+            if overlay is not None:
+                kind = '贴图' if overlay.kind == 'image' else '文字'
+                label = '删除{}：{}'.format(
+                    kind, overlay.label or overlay.text or '未命名')
         self._context_menu.set_items(build([
             ('适应宽度', lambda: self.set_zoom('fit-width'), 'Ctrl+0'),
             ('适应页面', lambda: self.set_zoom('fit-page'), 'Ctrl+1'),
@@ -352,6 +375,8 @@ class PreviewPanel:
             None,
             ('导出当前页为图片…', lambda: self.on_export()
              if self.on_export else None),
+            (label, self.delete_selected_overlay,
+             '', '', False, selected is not None),
             ('在第 {} 页后插入文件…'.format(page + 1),
              lambda: self.on_insert() if self.on_insert else None),
             # 和「插入」放在同一层级：多选提取/拆分在页面轨上做
@@ -403,12 +428,72 @@ class PreviewPanel:
         if self.on_page_change:
             self.on_page_change(page)
 
+    def _overlay_at(self, event):
+        """命中测试：点在哪个覆盖层上，返回 (id, item)。
+
+        画布可滚动，event.x/y 是窗口坐标，要转成画布坐标再比。
+        """
+        cx, cy = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+        for overlay_id, item_id in self._overlay_handles.items():
+            coords = self.canvas.coords(item_id)
+            if len(coords) == 4:
+                x0, y0, x1, y1 = coords
+                if x0 - 4 <= cx <= x1 + 4 and y0 - 4 <= cy <= y1 + 4:
+                    return overlay_id, item_id
+        return None, None
+
     def _on_canvas_press(self, event):
-        """按下：准备拖动（瀑布流可以拖着翻页，像别的 PDF 软件那样）。"""
+        """按下：先看是不是点在覆盖层上，是就准备拖它；否则准备翻页。"""
+        overlay_id, item_id = self._overlay_at(event)
+        if overlay_id is not None:
+            self._overlay_drag = {
+                'id': overlay_id,
+                'item': item_id,
+                'x': self.canvas.canvasx(event.x),
+                'y': self.canvas.canvasy(event.y),
+                'moved': False,
+            }
+            # 不在这里重画：重画会删掉 item，拖拽就没了。
+            # 选中高亮放到 release 时处理。
+            return
         self._drag = {'x': event.x_root, 'y': event.y_root, 'moved': False}
 
+    def _select_overlay(self, overlay_id):
+        self._selected_overlay = overlay_id
+        if self.on_overlay_select:
+            self.on_overlay_select(overlay_id)
+        self._render()
+
+    def select_overlay(self, overlay_id):
+        """公共入口：从标注列表里选中一个覆盖层并跳到它所在页。"""
+        doc = self._last_doc
+        overlay = None
+        if doc is not None and hasattr(doc, 'overlays'):
+            overlay = doc.overlays.get(overlay_id)
+        if overlay is not None:
+            self._last_page = overlay.page
+            if self.on_page_change:
+                self.on_page_change(overlay.page)
+        self._select_overlay(overlay_id)
+
+    def clear_overlay_selection(self):
+        """清空选中态（删除标注后调用）。"""
+        self._selected_overlay = None
+        self._render()
+
     def _on_canvas_drag(self, event):
-        """拖动：把视图跟着手指挪。"""
+        """拖动：覆盖层跟着走；没按在覆盖层上就滚视图。"""
+        if self._overlay_drag is not None:
+            drag = self._overlay_drag
+            cx, cy = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+            dx = cx - drag['x']
+            dy = cy - drag['y']
+            if abs(dx) < 2 and abs(dy) < 2 and not drag['moved']:
+                return
+            drag['moved'] = True
+            self.canvas.move(drag['item'], dx, dy)
+            drag['x'], drag['y'] = cx, cy
+            return
         if self._drag is None:
             return
         dx = event.x_root - self._drag['x']
@@ -425,12 +510,68 @@ class PreviewPanel:
         self._after_scroll()
 
     def _on_canvas_release(self, event):
-        """松开：没怎么动就是点选一页。"""
+        """松开：拖动覆盖层就提交新位置；没怎么动就是点选一页。"""
+        if self._overlay_drag is not None:
+            drag = self._overlay_drag
+            self._overlay_drag = None
+            if drag['moved'] and self.on_overlay_move:
+                # 把画布位移换算回 PDF 点，交给主窗口更新描述
+                coords = self.canvas.coords(drag['item'])
+                page = self._page_of_overlay(drag['id'])
+                if coords and page is not None:
+                    view = self._overlay_viewport(page)
+                    if view:
+                        page_x, page_y, scale = view
+                        rect = [
+                            (coords[0] - page_x) / scale,
+                            (coords[1] - page_y) / scale,
+                            (coords[2] - page_x) / scale,
+                            (coords[3] - page_y) / scale,
+                        ]
+                        self.on_overlay_move(drag['id'], rect)
+            else:
+                # 没拖动 = 点选，更新选中高亮
+                self._select_overlay(drag['id'])
+            return
         drag = self._drag
         self._drag = None
         if drag is not None and drag['moved']:
             return
+        self._select_overlay(None)
         self._on_canvas_click(event)
+
+    def _page_of_overlay(self, overlay_id):
+        doc = self._last_doc
+        if not doc or not hasattr(doc, 'overlays'):
+            return None
+        overlay = doc.overlays.get(overlay_id)
+        return overlay.page if overlay is not None else None
+
+    def _overlay_viewport(self, page):
+        """返回覆盖层所在页在画布上的 (x, y, scale)。"""
+        doc = self._last_doc
+        if not doc:
+            return None
+        try:
+            page_w = doc.get_page_size(page)[0]
+        except Exception:
+            return None
+        if not page_w:
+            return None
+        if self._view == self.VIEW_SINGLE:
+            if page != self._last_page:
+                return None
+            pix_w = self.current_photo.width() if self.current_photo else 0
+            if not pix_w:
+                return None
+            x = max((self._canvas_width - pix_w) // 2, 12)
+            y = max((self._canvas_height - self.current_photo.height()) // 2, 58)
+            return x, y, pix_w / page_w
+        for item in self._flow_layout:
+            if item['page'] == page:
+                x = max((self._canvas_width - item['w']) // 2, FLOW_MARGIN)
+                return x, item['y'], item['w'] / page_w
+        return None
 
     def _on_canvas_click(self, event):
         """点画布：瀑布流里是选那一页。"""
@@ -557,6 +698,7 @@ class PreviewPanel:
                 fill=tone, outline='')
         self.canvas.create_image(x, y, anchor='nw',
                                  image=self.current_photo, tags='preview')
+        self._draw_overlay_handles(page_num, x, y, zoom)
         # 滚动区域覆盖整个画布并归零视图，避免内容被挤到一侧
         self.canvas.configure(scrollregion=(
             0, 0,
@@ -632,6 +774,13 @@ class PreviewPanel:
             self._flow_items = {}
             self._flow_photos = {}
 
+        # 覆盖层选中框每轮重画：它不在 _flow_items 里，得单独清
+        for item_id in self._overlay_handles.values():
+            self.canvas.delete(item_id)
+        self._overlay_handles = {}
+        for item_id in self.canvas.find_withtag('overlay'):
+            self.canvas.delete(item_id)
+
         items, total_h = self._flow_geometry()
         self._flow_layout = items
         self._flow_total_h = total_h
@@ -666,20 +815,23 @@ class PreviewPanel:
             page = item['page']
             if page not in visible:
                 continue
-            if page in self._flow_items:
-                continue
-            photo = self._flow_photo(doc, page, item)
-            if photo is None:
-                continue
             x = max((self._canvas_width - item['w']) // 2, FLOW_MARGIN)
-            # 纸白压着灰台面，描一道细边才看得出页与页的分界
-            frame = self.canvas.create_rectangle(
-                x - 1, item['y'] - 1, x + item['w'] + 1,
-                item['y'] + item['h'] + 1, outline=LINE, fill='')
-            image = self.canvas.create_image(x, item['y'], anchor='nw',
-                                            image=photo, tags='flow')
-            self._flow_items[page] = (frame, image)
-            self._flow_photos[page] = photo
+            if page not in self._flow_items:
+                photo = self._flow_photo(doc, page, item)
+                if photo is None:
+                    continue
+                # 纸白压着灰台面，描一道细边才看得出页与页的分界
+                frame = self.canvas.create_rectangle(
+                    x - 1, item['y'] - 1, x + item['w'] + 1,
+                    item['y'] + item['h'] + 1, outline=LINE, fill='')
+                image = self.canvas.create_image(x, item['y'], anchor='nw',
+                                                image=photo, tags='flow')
+                self._flow_items[page] = (frame, image)
+                self._flow_photos[page] = photo
+            # 选中框每轮都要重画：上面刚清空过 _overlay_handles，
+            # 已经渲染过的页也不能跳过，否则框消失且再也命中不到标注。
+            scale = item['w'] / (doc.get_page_size(page)[0] or 595.0)
+            self._draw_overlay_handles(page, x, item['y'], scale)
 
         self._update_page_info(self._last_page)
         self._update_zoom_label()
@@ -695,12 +847,57 @@ class PreviewPanel:
             return None
         return ImageTk.PhotoImage(img)
 
+    def _draw_overlay_handles(self, page, page_x, page_y, scale):
+        """在页面图上画覆盖层的选中框（可点、可拖）。
+
+        坐标换算：覆盖层存的是 PDF 点，页面左上角在 canvas 的
+        (page_x, page_y)，乘 scaling 得到 canvas 像素位置。
+        """
+        doc = self._last_doc
+        if doc is None or not hasattr(doc, 'overlays'):
+            return
+        try:
+            page_w = doc.get_page_size(page)[0]
+        except Exception:
+            page_w = 0
+        if not page_w:
+            return
+        for overlay in doc.overlays.for_page(page):
+            rect = overlay.rect
+            x0 = page_x + rect.x0 * scale
+            y0 = page_y + rect.y0 * scale
+            x1 = page_x + rect.x1 * scale
+            y1 = page_y + rect.y1 * scale
+            selected = overlay.id == self._selected_overlay
+            color = '#D85A30' if selected else '#185FA5'
+            item = self.canvas.create_rectangle(
+                x0, y0, x1, y1, outline=color, width=2 if selected else 1,
+                dash=(4, 3) if not selected else (),
+                tags=('overlay', 'overlay-{}'.format(overlay.id)))
+            self._overlay_handles[overlay.id] = item
+            # 选中时画四角小方块，提示可拖
+            if selected:
+                for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+                    self.canvas.create_rectangle(
+                        cx - 3, cy - 3, cx + 3, cy + 3,
+                        fill=color, outline='', tags='overlay')
+
     def _update_page_info(self, page_num):
         total = self._last_doc.page_count if self._last_doc else 0
         self.counter.configure(text='{:02d} / {:02d}'.format(page_num + 1, total))
         self._sync_page_entry()
         self.prev_button.configure_state(page_num > 0)
         self.next_button.configure_state(page_num + 1 < total)
+
+    def delete_selected_overlay(self):
+        """删掉选中的覆盖层（回调主窗口提交撤销）。"""
+        if self._selected_overlay is None:
+            return False
+        overlay_id = self._selected_overlay
+        self._selected_overlay = None
+        if hasattr(self, 'on_overlay_delete') and self.on_overlay_delete:
+            self.on_overlay_delete(overlay_id)
+        return True
 
     def set_history(self, can_undo, can_redo):
         if getattr(self, 'undo_button', None) is not None:

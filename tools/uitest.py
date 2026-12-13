@@ -16,6 +16,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# 标注栏显隐等界面开关会写进 ~/.config；自测必须用独立配置目录，
+# 否则上次测试把标注栏隐藏后，下一次「默认显示」断言就会失败。
+os.environ['XDG_CONFIG_HOME'] = tempfile.mkdtemp(prefix='pdf-editor-ui-config-')
+
 import tkinter as tk  # noqa: E402
 
 from gui.main_window import MainWindow  # noqa: E402
@@ -2137,6 +2141,154 @@ def run(app):
             panel.frame.destroy()
             app.root.update()
             big.dispose()
+
+    @step
+    def s27_overlays():
+        """覆盖层：贴图/水印/页码 → 预览可见 → 拖拽 → 删除 → 压平。"""
+        import pymupdf
+        from PIL import Image
+        from core.pdf_document import PDFDocument
+
+        image_path = os.path.join(FIXTURES, 'overlay.png')
+        Image.new('RGB', (120, 80), (30, 150, 220)).save(image_path)
+
+        probe = PDFDocument()
+        probe.open(SMALL_PDF)
+        before = len(probe.overlays)
+        image = probe.add_image_overlay(0, (100, 100, 220, 180),
+                                        path=image_path)
+        check('贴图加入覆盖层', len(probe.overlays) == before + 1)
+        check('贴图保留图片数据', image.image_size == (120, 80),
+              str(image.image_size))
+
+        # 预览渲染：贴图像素应出现在贴图区域
+        pix = probe.get_page_at_zoom(0, 1.0)
+        rendered = Image.frombytes('RGB', [pix.width, pix.height], pix.samples)
+        check('预览渲染含贴图内容',
+              rendered.getpixel((160, 140)) == (30, 150, 220),
+              str(rendered.getpixel((160, 140))))
+
+        # 水印与页码
+        probe.add_watermark(0, (60, 400, 400, 460), '内部资料')
+        numbers = probe.add_page_numbers(start=1)
+        check('水印与页码加入覆盖层',
+              len(probe.overlays) == before + 2 + len(numbers),
+              str(len(probe.overlays)))
+
+        # 拖拽（位置更新 + 撤销）
+        original = list(image.rect)
+        probe.update_overlay(image.id, rect=(200, 300, 320, 380))
+        check('覆盖层位置可更新',
+              round(probe.overlays.get(image.id).rect.x0) == 200)
+        probe.undo()
+        check('覆盖层移动可撤销',
+              round(probe.overlays.get(image.id).rect.x0) == round(original[0]))
+
+        # 删除
+        probe.remove_overlay(image.id)
+        check('覆盖层可删除', probe.overlays.get(image.id) is None)
+
+        # 压平：文字层消失，页面尺寸保留
+        flat_path = os.path.join(FIXTURES, 'overlay-flat.pdf')
+        probe.flatten(flat_path, dpi=72)
+        flat = pymupdf.open(flat_path)
+        check('压平后文字层消失', not flat[0].get_text().strip(),
+              repr(flat[0].get_text()[:40]))
+        check('压平保留页面尺寸',
+              abs(flat[0].rect.width - 595) < 1,
+              str(flat[0].rect.width))
+        flat.close()
+        probe.dispose()
+
+        # 主窗口的预览面板能画出覆盖层边框
+        app.doc.add_image_overlay(0, (300, 300, 420, 380), path=image_path)
+        app._show_page(app.current_page)
+        app.root.update()
+        check('预览画出覆盖层边框',
+              len(app.preview.canvas.find_withtag('overlay')) > 0)
+
+        # 回归：瀑布流每轮重画会清空选中框，已渲染页曾被跳过不重画，
+        # 导致框一闪就没、_overlay_handles 变空、之后再也选不中。
+        oid = list(app.doc.overlays)[-1].id
+        app.preview.select_overlay(oid)
+        app.root.update()
+        check('重画前覆盖层可选中', oid in app.preview._overlay_handles)
+        app.preview._render_flow()      # 模拟滚动/切页触发的重画
+        app.root.update()
+        check('重画后选中框仍在',
+              oid in app.preview._overlay_handles,
+              str(list(app.preview._overlay_handles)))
+        check('重画后仍可命中覆盖层',
+              app.preview._selected_overlay == oid)
+
+        app._delete_overlay(list(app.doc.overlays)[-1].id)
+        app.root.update()
+
+    @step
+    def s28_markup_bar():
+        """标注栏：显示/隐藏、插入菜单简化、菜单随窗口移动。"""
+        check('标注栏默认显示', app._markup_bar.winfo_ismapped())
+        labels = []
+        for child in app._markup_bar.winfo_children():
+            labels.append(getattr(child, '_text', ''))
+        for text in ('贴图', '截图', '水印', '页码', '标注列表', '压平交付'):
+            check('标注栏有「{}」'.format(text), text in labels, str(labels))
+        # 插入菜单不再放贴图/水印/页码
+        insert_labels = [item.label for item in app._menu_insert()]
+        check('插入菜单只保留插入文件',
+              not any(k in label for label in insert_labels
+                      for k in ('贴图', '水印', '页码')),
+              str(insert_labels))
+        # 隐藏 / 恢复
+        app.toggle_markup_bar(); pump(app, 0.1)
+        check('标注栏可隐藏', not app._markup_bar.winfo_ismapped())
+        app.toggle_markup_bar(); pump(app, 0.1)
+        check('标注栏可恢复', app._markup_bar.winfo_ismapped())
+        # 菜单浮层随窗口移动
+        button = app._menu_items['插入']
+        app._open_top_menu(app._menu_insert, button)
+        pump(app, 0.1)
+        menu = app._menu_cache[app._menu_insert]
+        before = (menu._win.winfo_rootx(), menu._win.winfo_rooty())
+        origin = (app.root.winfo_rootx(), app.root.winfo_rooty())
+        geometry = app.root.geometry()
+        size = '{}x{}'.format(app.root.winfo_width(), app.root.winfo_height())
+        app.root.geometry('{}+120+90'.format(size))
+        pump(app, 0.2)
+        moved = (menu._win.winfo_rootx() - before[0],
+                 menu._win.winfo_rooty() - before[1])
+        expected = (app.root.winfo_rootx() - origin[0],
+                    app.root.winfo_rooty() - origin[1])
+        check('菜单浮层跟随窗口移动', moved == expected,
+              '{} vs {}'.format(moved, expected))
+        menu.hide()
+        app.root.geometry(geometry)
+        pump(app, 0.1)
+        # 标注列表：每条标注都要能单独删除，不只是"全部清空"
+        app.doc.add_watermark(app.current_page, (60, 400, 400, 460), '单删测试')
+        app.root.update()
+        before_count = len(app.doc.overlays.for_page(app.current_page))
+        app._show_overlay_list()
+        pump(app, 0.05)
+        delete_labels = [item.label for item in app._more_menu.items
+                         if item.label.startswith('删除第')]
+        check('标注列表有单项删除入口', bool(delete_labels), str(delete_labels))
+        if delete_labels:
+            item = next(i for i in app._more_menu.items
+                        if i.label.startswith('删除第'))
+            item.command()              # 直接删这一条
+            app.root.update()
+            check('单项删除只删一条',
+                  len(app.doc.overlays.for_page(app.current_page))
+                  == before_count - 1,
+                  '{} -> {}'.format(before_count,
+                                    len(app.doc.overlays.for_page(
+                                        app.current_page))))
+        app._more_menu.hide()
+
+        # Ctrl+V 已绑定（不实际触发，避免依赖系统剪贴板内容）
+        check('Ctrl+V 已绑定', bool(
+            app.root.bind('<Control-v>') or app.root.bind('<Control-V>')))
 
     def stepper():
         if not steps:

@@ -19,6 +19,7 @@ _CONFIG_HOME = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.confi
 CONFIG_DIR = os.path.join(_CONFIG_HOME, 'pdf-editor-assistant')
 CONFIG_PATH = os.path.join(CONFIG_DIR, 'config.json')
 RECENT_PATH = os.path.join(CONFIG_DIR, 'recent.json')
+UI_PATH = os.path.join(CONFIG_DIR, 'ui.json')
 
 
 def load_backend():
@@ -67,6 +68,48 @@ def push_recent(path):
         record('settings', '写入最近文件列表失败', exc)
     finally:
         # 写失败会留下临时文件，顺手清掉
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def load_flag(name, default=False):
+    """读一个界面开关（如标注栏是否显示）。坏配置回落到默认值。"""
+    try:
+        with open(UI_PATH, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return default
+    if not isinstance(data, dict):
+        return default
+    value = data.get(name)
+    return value if isinstance(value, bool) else default
+
+
+def save_flag(name, value):
+    """存一个界面开关。写不了就当没存（不影响使用）。"""
+    tmp_path = None
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        try:
+            with open(UI_PATH, encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data[name] = bool(value)
+        fd, tmp_path = tempfile.mkstemp(prefix='.ui-', suffix='.json',
+                                        dir=CONFIG_DIR)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp_path, UI_PATH)
+        tmp_path = None
+    except OSError as exc:
+        record('settings', '保存界面开关失败', exc)
+    finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)

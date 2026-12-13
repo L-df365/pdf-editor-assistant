@@ -35,6 +35,28 @@ per-file print settings.
   folders are picked with the same hand-drawn panel
 - 💾 **Save** — Save / Save As
 
+### Markup bar: overlays and flattening
+
+The second row under the menu bar is the markup bar (hide/show it from
+Settings; the choice is remembered). It is separate from **Insert**, which
+only turns external files into pages.
+
+- 🖼️ **Stamp / Screenshot** — import an image from disk or press `Ctrl+V` to
+  paste a clipboard screenshot. Images keep their aspect ratio and can be
+  dragged into place in the preview
+- 💧 **Watermarks and page numbers** — a translucent watermark on the current
+  page, or page numbers across the whole document
+- ☰ **Markup list** — see every overlay on the current page, select one to
+  locate/delete it, or clear them all at once
+- 🔒 **Flatten for delivery** — bakes all overlays into the pages and rasterises
+  them: the text layer is gone, content can no longer be edited, and anything
+  covered by a stamp is truly removed. The working PDF is untouched; the
+  flattened result is saved as a new file
+  - Overlay descriptions live inside the PDF, so reopening keeps them editable
+    and undo/redo covers them too
+  - Note: image stamps are purely visual and are **not** legally binding
+    electronic signatures
+
 ### Printing
 
 - 🖨️ **Print the current document** — colour, duplex (long / short edge), page
@@ -339,7 +361,7 @@ pdf-editor-assistant/
 │   ├── design-system.md # Design system
 │   ├── print-plan.md    # Print feature plan
 │   └── ui/              # Screenshots
-└── tools/uitest.py      # UI self-test: synthesised real mouse events (253 checks)
+└── tools/uitest.py      # UI self-test: synthesised real mouse events (275 checks)
 ```
 
 ---
@@ -353,9 +375,12 @@ pdf-editor-assistant/
 | File Conversion | Local WPS Office (pywpsrpc) / LibreOffice headless (on demand) |
 | Printing | CUPS / IPP (`python3-cups`) |
 | Image Processing | Pillow |
+| Clipboard image | PyQt5 (optional; bundled with the WPS backend) |
 
-No third-party GUI framework is used; the only runtime dependencies are PyMuPDF
-and Pillow.
+The UI itself uses Tk with no third-party GUI framework; the core runtime
+dependencies are only PyMuPDF and Pillow. Clipboard screenshot paste prefers
+PyQt5 (needed for `application/x-qt-image` from UKUI/WPS screenshot tools) and
+falls back to Tk and PIL when PyQt5 is unavailable.
 
 ---
 
@@ -368,8 +393,8 @@ and Pillow.
 - [x] Batch printing (multi-file queue, per-file overrides, pause/cancel/retry, failure isolation)
 - [ ] Automatic job merge/split, print templates, print history
 - [ ] Page cropping
-- [ ] Watermark/stamp support
-- [ ] Page numbering
+- [x] Image stamps / watermarks / page numbering with flatten-for-delivery
+- [ ] Digital signatures (need certificates and PDF signature fields)
 - [x] PDF split (per page / every N pages / ranges, name lists)
 - [x] Multi-select thumbnails and extract the selection into a new PDF
 - [x] PDF merge (covered by batch-inserting several PDFs; no separate entry point)
@@ -384,7 +409,7 @@ and Pillow.
 ```bash
 python3 -m pip install -r requirements.txt -r tools/requirements-test.txt
 python3 -m unittest discover -s tests -v   # Unit tests
-xvfb-run -a python3 tools/uitest.py       # UI self-test (253 checks, no display needed)
+xvfb-run -a python3 tools/uitest.py       # UI self-test (275 checks, no display needed)
 ```
 
 The self-test drives the real code paths with synthesised mouse events

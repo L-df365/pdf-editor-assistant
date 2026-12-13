@@ -6,6 +6,9 @@ import tempfile
 from .converter import DocumentConverter
 from .formats import IMAGE_EXTS
 from .log import record
+from .overlay import (DPI_DEFAULT, OverlayStore, apply_overlays,
+                      flatten_document, load_overlays, render_page_with_overlays,
+                      save_overlays)
 
 #: 文档实例编号：同一个 PDFDocument 换文件时 revision 会重新数，
 #: 光看 revision 会让新文件的页图沿用旧文件的缓存。
@@ -110,6 +113,7 @@ class PDFDocument:
         self.doc = None
         self.filepath = None
         self.converter = DocumentConverter()
+        self.overlays = OverlayStore()
         self._temp_dir = tempfile.mkdtemp(prefix='pdf_edit_')
         self._modified = False
         #: 文档内容的版本号：每次改动 +1。预览要拿它判断缓存是否过期 ——
@@ -149,6 +153,7 @@ class PDFDocument:
         doc = pymupdf.open(filepath)
         self.doc = doc
         self.filepath = filepath
+        self.overlays = load_overlays(doc)
         self._modified = False
         self._touch()
         self.history.reset()
@@ -166,6 +171,7 @@ class PDFDocument:
                 record('pdf', '关闭文档时出错', exc)
             self.doc = None
             self.filepath = None
+            self.overlays = OverlayStore()
             self._touch()
 
     def dispose(self):
@@ -336,34 +342,36 @@ class PDFDocument:
             new_doc.close()
 
     def commit_change(self):
-        """把当前状态记入撤销历史。"""
+        """把当前状态记入撤销历史。
+
+        覆盖层描述存在 PDF 的内嵌附件里，所以提交快照前先同步写进去 ——
+        否则撤销恢复的文档里还是旧附件，覆盖层会跟着丢。
+        """
         if self.doc is None:
             return
+        save_overlays(self.doc, self.overlays)
         self.history.commit(self.doc)
         self._modified = True
         self._touch()
 
-    def undo(self):
-        if self.doc is None:
-            return False
-        restored = self.history.undo(self.doc)
+    def _restore_history(self, restored):
         if restored is None:
             return False
         self.doc = restored
+        self.overlays = load_overlays(restored)
         self._modified = True
         self._touch()
         return True
 
+    def undo(self):
+        if self.doc is None:
+            return False
+        return self._restore_history(self.history.undo(self.doc))
+
     def redo(self):
         if self.doc is None:
             return False
-        restored = self.history.redo(self.doc)
-        if restored is None:
-            return False
-        self.doc = restored
-        self._modified = True
-        self._touch()
-        return True
+        return self._restore_history(self.history.redo(self.doc))
 
     def _select_pages(self, order):
         """重排页面，同时保住 PDF 大纲（书签）。
@@ -424,11 +432,96 @@ class PDFDocument:
         page.set_rotation((current + angle) % 360)
         self.commit_change()
 
+    # ------------------------------------------------------------------
+    # 覆盖层（贴图 / 水印 / 页码）与压平
+    # ------------------------------------------------------------------
+
+    def _ensure_page(self, page_num):
+        if self.doc is None or not 0 <= page_num < self.page_count:
+            raise ValueError('第 {} 页不存在'.format(page_num + 1))
+
+    def add_image_overlay(self, page_num, rect, path=None, image=None,
+                          label='', opacity=1.0, rotation=0,
+                          keep_aspect=True):
+        """贴图：支持文件路径（导入）或 PIL Image（截图粘贴）。
+
+        keep_aspect=True（默认）：按原图宽高比居中装入 rect，不会拉变形。
+        """
+        self._ensure_page(page_num)
+        self._ensure_history_base()
+        overlay = self.overlays.add_image(page_num, rect, path=path,
+                                          image=image, label=label,
+                                          opacity=opacity, rotation=rotation,
+                                          keep_aspect=keep_aspect)
+        self.commit_change()
+        return overlay
+
+    def add_text_overlay(self, page_num, rect, text, font_size=36,
+                         color=(0.5, 0.5, 0.5), opacity=1.0, rotation=0,
+                         label=''):
+        """文字覆盖层：水印、页码共用。"""
+        self._ensure_page(page_num)
+        self._ensure_history_base()
+        overlay = self.overlays.add_text(page_num, rect, text,
+                                         font_size=font_size, color=color,
+                                         opacity=opacity, rotation=rotation,
+                                         label=label)
+        self.commit_change()
+        return overlay
+
+    def add_watermark(self, page_num, rect, text, **kwargs):
+        self._ensure_page(page_num)
+        self._ensure_history_base()
+        overlay = self.overlays.add_watermark(page_num, rect, text, **kwargs)
+        self.commit_change()
+        return overlay
+
+    def add_page_numbers(self, position='bottom-center', start=1,
+                         font_size=12, color=(0.3, 0.3, 0.3), **kwargs):
+        self._ensure_history_base()
+        added = self.overlays.add_page_numbers(self.doc, position=position,
+                                               start=start,
+                                               font_size=font_size,
+                                               color=color, **kwargs)
+        if added:
+            self.commit_change()
+        return added
+
+    def remove_overlay(self, overlay_id):
+        if not self.overlays.remove(overlay_id):
+            return False
+        self.commit_change()
+        return True
+
+    def update_overlay(self, overlay_id, **changes):
+        overlay = self.overlays.update(overlay_id, **changes)
+        if overlay is None:
+            return None
+        self.commit_change()
+        return overlay
+
+    def flatten(self, filepath, dpi=DPI_DEFAULT):
+        """压平交付：覆盖层画进页面 + 整页栅格化，输出不可编辑 PDF。
+
+        工程版（self.doc）一点不动 —— 压平前还能继续改覆盖层，
+        压平后的文件是全新的、文字层已经消失的交付件。
+        """
+        if self.doc is None:
+            raise ValueError('还没有打开的 PDF')
+        flattened = flatten_document(self.doc, dpi=dpi, store=self.overlays)
+        try:
+            flattened.save(filepath, garbage=4, deflate=True)
+        finally:
+            flattened.close()
+        return filepath
+
     def save(self, filepath=None):
         if filepath is None:
             filepath = self.filepath
         if not filepath:
             raise ValueError('没有指定保存路径，请先「另存为」')
+
+        save_overlays(self.doc, self.overlays)
 
         if filepath == self.filepath:
             # 覆盖保存：先写临时文件再换名，中途失败不会把原文件写坏
@@ -492,17 +585,17 @@ class PDFDocument:
         return len(pages)
 
     def export_page_image(self, page_num, path, dpi=150):
-        """把某一页导出为图片。"""
-        page = self.doc.load_page(page_num)
-        pix = page.get_pixmap(dpi=dpi)
+        """把某一页导出为图片（含覆盖层，所见即所得）。"""
+        pix = render_page_with_overlays(self.doc, page_num, dpi=dpi,
+                                        overlays=self.overlays)
         pix.save(path)
         return path
 
     def get_page_at_zoom(self, page_num, zoom):
-        """按指定缩放比渲染页面（1.0 ≈ 72dpi）。"""
-        page = self.doc.load_page(page_num)
+        """按指定缩放比渲染页面（1.0 ≈ 72dpi），含覆盖层。"""
         mat = pymupdf.Matrix(zoom, zoom)
-        return page.get_pixmap(matrix=mat, alpha=False)
+        return render_page_with_overlays(self.doc, page_num, matrix=mat,
+                                         alpha=False, overlays=self.overlays)
 
     def get_page_image(self, page_num, max_width=800, max_height=600,
                         fit_width=False):
@@ -515,5 +608,6 @@ class PDFDocument:
         else:
             zoom = min(max_width / rect.width, max_height / rect.height)
         mat = pymupdf.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat, alpha=False)
+        pix = render_page_with_overlays(self.doc, page_num, matrix=mat,
+                                        alpha=False, overlays=self.overlays)
         return pix, zoom

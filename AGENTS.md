@@ -124,7 +124,36 @@ job_id = print_single(doc, options=PrintOptions(duplex='long', color='mono'))
 `submit_job` 的 source 可以是 `PDFDocument`（打印当前未保存状态）或文件路径。
 能力不满足（如打印机不支持双面）会抛 `PrintError`，不会静默降级。
 
-### 4.5 查环境/后端，判断某文件能不能插
+### 4.5 覆盖层与压平（贴图 / 水印 / 页码）
+
+```python
+from core.pdf_document import PDFDocument
+
+doc = PDFDocument()
+doc.open('工程版.pdf')
+# 贴图：路径或 PIL Image（截图）二选一，位置是 PDF 点坐标 (x0,y0,x1,y1)
+# 默认按原图宽高比居中装入这个矩形，不会拉变形；keep_aspect=False 可强行铺满
+doc.add_image_overlay(0, (100, 100, 300, 220), path='章.png')
+
+# 读取剪贴板图片：优先 Qt（可读 UKUI/WPS 的 application/x-qt-image，
+# PyQt5 不可用时自动跳过），再 Tk CLIPBOARD，最后 PIL；无需 xclip
+from core.overlay import clipboard_image
+image = clipboard_image(root)          # root 是 tkinter 根窗口；没有图片返回 None
+if image:
+    doc.add_image_overlay(0, (100, 100, 300, 220), image=image, label='截图')
+# 水印 / 页码
+doc.add_watermark(0, (60, 400, 400, 460), '内部资料')
+doc.add_page_numbers(start=1)
+doc.save()                             # 工程版：覆盖层可继续编辑
+doc.flatten('交付版.pdf', dpi=200)      # 交付版：栅格化，文字层消失，不可编辑
+```
+
+覆盖层描述以内嵌附件存在 PDF 里，重新打开可继续编辑，随撤销/重做回滚。
+**压平不可逆**：交付版文字不可选/不可搜，但被盖住的敏感信息也真正抹除。
+DPI 范围 72–600（默认 200），越高越清晰但体积越大。
+注意：这里的「签章」只是视觉戳记，**不具备法律效力**。
+
+### 4.6 查环境/后端，判断某文件能不能插
 
 ```python
 from core.backends import backend_status, detect_office_suite
@@ -154,7 +183,7 @@ print(kind_of('a.xlsx'), needs_conversion('a.xlsx'))
 cd /home/oem/下载/pdf-editor-assistant
 /usr/bin/python3 -m unittest discover -s tests -v     # 单元测试
 Xvfb :110 -screen 0 1280x1024x24 &                    # UI 自测需要虚拟屏
-DISPLAY=:110 /usr/bin/python3 tools/uitest.py          # 253 项界面自测，失败返回非零
+DISPLAY=:110 /usr/bin/python3 tools/uitest.py          # 275 项界面自测，失败返回非零
 ```
 
 CI 配置在 `.github/workflows/test.yml`，提交前确保两者都通过。
