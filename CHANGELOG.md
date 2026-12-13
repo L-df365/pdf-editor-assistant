@@ -24,6 +24,11 @@
 - 标注 PDF 合并已由批量插入覆盖，不再单列路线图项。
 - 新增 `AGENTS.md`：给 AI 编码助手的无 GUI 接入说明（纯 Python 调用 `core/` 的能力清单与配方），零依赖零安装；README 中标注入口。AI 友好能力选择用文档而非 MCP server / JSON CLI，保持开箱即用与轻量定位。
 
+### 打包
+
+- 新增离线一键包：`package.sh` 在联网机器把程序、全部 Python 依赖 wheel（含 aarch64 的 PyMuPDF/Pillow/lxml）与 pywpsrpc 预编译包打成约 34 MB 的 tar.gz，附 SHA256 校验；`install-offline.sh` 用 `--no-index` 从包内安装，安装 Python 依赖不联网。系统依赖（tk/xvfb/cups 等）仍走本机软件源，文档中已说明该边界。
+- 已实测：包内 SHA256 全部通过，`pip --no-index --find-links=vendor` 离线装出 8 个依赖且全部可导入。
+
 ## v1.4.0 (2026-10-28)
 
 新增「拆分文件」，并把黑白打印真正打通。

@@ -103,6 +103,23 @@ After installation:
 > missing backend explicitly prompts to install it and restart.
 > Printing needs the system package `python3-cups` (the installer adds it).
 
+### Offline bundle (no network for Python deps)
+
+Releases include `pdf-editor-assistant-offline-*.tar.gz` with the program, all
+Python dependency wheels and WPS conversion support. Installing it **never
+contacts PyPI**:
+
+```bash
+tar -xzf pdf-editor-assistant-offline-*.tar.gz
+cd pdf-editor-assistant-offline-*
+./install-offline.sh        # needs sudo; system deps use the local package manager
+```
+
+> Only Python dependencies are offline; system packages (`python3-tk`, `xvfb`,
+> `cups`, ...) still need the local apt/dnf/pacman repositories. To build your
+> own bundle on a networked machine: `PYTHON=/usr/bin/python3 ./package.sh`
+> (output in `dist/`).
+
 ### Standalone batch printing
 
 ```bash
@@ -274,7 +291,10 @@ PyMuPDF. Printing the open document (`print_single`) and batch printing
 ```
 pdf-editor-assistant/
 ├── main.py              # Entry point (--print opens batch printing directly)
-├── install.sh           # One-click installer
+├── install.sh           # One-click installer (online Python deps)
+├── install-offline.sh   # Offline installer (Python deps from bundled vendor/)
+├── package.sh           # Build the offline tar.gz (run on a networked machine)
+├── AGENTS.md            # Usage brief for AI coding assistants
 ├── uninstall.sh         # Uninstaller
 ├── requirements.txt     # Python dependencies (PyMuPDF / Pillow / openpyxl / xlrd / python-docx)
 ├── requirements-wps.txt # Optional: WPS backend dependency
@@ -353,7 +373,8 @@ and Pillow.
 - [x] PDF split (per page / every N pages / ranges, name lists)
 - [x] Multi-select thumbnails and extract the selection into a new PDF
 - [x] PDF merge (covered by batch-inserting several PDFs; no separate entry point)
-- [ ] Cross-platform packaging (PyInstaller)
+- [x] Offline bundle (tar.gz with all dependencies, installs without network)
+- [ ] Cross-platform packaging (PyInstaller / AppImage)
 - [ ] Dark mode
 
 ---

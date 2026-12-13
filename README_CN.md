@@ -88,6 +88,22 @@ sudo ./install.sh
 > 会弹出安装提示；安装完成后可立即重启应用生效。
 > 打印功能需要系统的 `python3-cups`（安装脚本会一并装上）。
 
+### 离线一键包（无网络装 Python 依赖）
+
+Release 里提供打包好的 `pdf-editor-assistant-offline-*.tar.gz`，内含程序、
+全部 Python 依赖的 wheel、以及 WPS 转换支持，安装时**不访问 PyPI**：
+
+```bash
+tar -xzf pdf-editor-assistant-offline-*.tar.gz
+cd pdf-editor-assistant-offline-*
+./install-offline.sh        # 需要 sudo；系统依赖仍走本机软件源
+```
+
+> 离线包只保证 Python 依赖离线；系统依赖（`python3-tk`/`xvfb`/`cups` 等）
+> 仍需本机 apt/dnf/pacman 软件源可用。若完全无网络，请先备好这些系统包。
+> 自己构建离线包：在联网机器上运行 `PYTHON=/usr/bin/python3 ./package.sh`，
+> 产物在 `dist/`。
+
 ### 独立批量打印
 
 ```bash
@@ -252,7 +268,10 @@ site-packages —— 不联网、不编译，也不需要 Qt5 开发包。只有
 ```
 pdf-editor-assistant/
 ├── main.py              # 程序入口（--print 直接开批量打印）
-├── install.sh           # 一键安装脚本
+├── install.sh           # 一键安装脚本（联网装 Python 依赖）
+├── install-offline.sh   # 离线安装（Python 依赖全部来自包内 vendor/）
+├── package.sh           # 构建离线 tar.gz 包（在联网机器上运行）
+├── AGENTS.md            # 给 AI 编码助手的调用说明
 ├── uninstall.sh         # 卸载脚本
 ├── requirements.txt     # Python 依赖（PyMuPDF / Pillow / openpyxl / xlrd / python-docx）
 ├── requirements-wps.txt # 可选：WPS 后端依赖
@@ -331,7 +350,8 @@ pdf-editor-assistant/
 - [x] PDF 拆分（每页 / 每 N 页 / 按范围，支持表格名单命名）
 - [x] 缩略图多选提取所选页为新文件（Ctrl / Shift 多选）
 - [x] PDF 合并（由批量插入多个 PDF 覆盖，无需独立入口）
-- [ ] 跨平台打包 (PyInstaller)
+- [x] 离线一键包（tar.gz，含全部依赖，安装不联网）
+- [ ] 跨平台打包 (PyInstaller / AppImage)
 - [ ] 暗色模式
 
 ---
