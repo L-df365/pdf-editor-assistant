@@ -227,7 +227,10 @@ installed at all, the wheel is unpacked straight into the user site-packages —
 no network, no compiler, no Qt5 headers. Source builds are only attempted when
 the prebuilt wheel does not match the local Python / architecture.
 Conversions run on an isolated Xvfb display, so the WPS splash screen never
-flashes on the desktop.
+shows up on the desktop. WPS "All-in-One" mode is supported too: the conversion
+worker temporarily uses multi-component mode inside an isolated HOME (a
+workaround for an upstream pywpsrpc bug), leaving the user's real WPS config and
+running windows untouched.
 
 ---
 
