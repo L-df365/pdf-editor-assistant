@@ -202,16 +202,62 @@ class PDFDocument:
     def insert_files(self, filepaths, position):
         """按给定顺序批量插入文件。
 
-        单个文件失败不会回滚已插入的文件；返回逐个文件的结果摘要。
+        所有需要转换的文件在**一个**转换会话里批量转好，再按原顺序插入 ——
+        N 个 Word 从 N 次 WPS 冷启动压成 1 次。PDF 和图片不需要转换，
+        直接插入。单个文件失败不会回滚已插入的文件。
         """
         self._ensure_history_base()
+        filepaths = list(filepaths)
+        from .formats import needs_conversion
+
+        # 先把需要转换的文件一次性转好；PDF/图片留到插入阶段原样处理
+        convert_indexes = [i for i, path in enumerate(filepaths)
+                           if needs_conversion(path)]
+        converted = {}
+        convert_errors = {}
+        if convert_indexes:
+            try:
+                pairs = self.converter.convert_to_pdfs(
+                    [filepaths[i] for i in convert_indexes],
+                    output_dir=self._temp_dir)
+            except Exception as exc:
+                # 批量整体失败时退回逐个转换，保证单次插入的语义不变
+                record('insert', '批量转换失败，改为逐个转换', exc)
+                for index in convert_indexes:
+                    try:
+                        pdf = self.converter.convert_to_pdf(
+                            filepaths[index], output_dir=self._temp_dir)
+                        converted[index] = pdf
+                    except Exception as single_exc:
+                        convert_errors[index] = str(single_exc)
+            else:
+                # convert_to_pdfs 返回的是另一个后端的结果时，长度可能不同
+                for offset_index, index in enumerate(convert_indexes):
+                    if offset_index >= len(pairs):
+                        convert_errors[index] = '转换结果不完整'
+                        continue
+                    pdf_path, error = pairs[offset_index]
+                    if pdf_path:
+                        converted[index] = pdf_path
+                    else:
+                        convert_errors[index] = error or '转换失败'
+
         results = []
         offset = position
         inserted = 0
-        for filepath in filepaths:
+        for index, filepath in enumerate(filepaths):
             before = self.page_count
             try:
-                self.insert_file(filepath, offset, record=False)
+                if index in convert_errors:
+                    raise RuntimeError(convert_errors[index])
+                if index in converted:
+                    src_doc = pymupdf.open(converted[index])
+                    try:
+                        self.doc.insert_pdf(src_doc, start_at=offset)
+                    finally:
+                        src_doc.close()
+                else:
+                    self.insert_file(filepath, offset, record=False)
             except Exception as exc:
                 results.append({
                     'path': filepath,

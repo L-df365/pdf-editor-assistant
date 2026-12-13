@@ -371,6 +371,14 @@ The self-test drives the real code paths with synthesised mouse events
 (the CUPS connection is faked). It exits non-zero on failure, so it can be
 wired straight into CI.
 
+### For AI coding assistants
+
+`AGENTS.md` at the repository root is the project brief for AI assistants: it
+documents how to call every `core/` capability (convert, insert, split, name,
+rename, print) from plain Python — no GUI and no extra installs required. If
+you are having an AI assistant work on this project or batch-process files
+with it, read that file first.
+
 ---
 
 ## Contributing

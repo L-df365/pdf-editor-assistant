@@ -34,6 +34,24 @@ class ConversionBackend:
     def convert_to_pdf(self, input_path, output_dir=None):
         raise NotImplementedError
 
+    def convert_to_pdfs(self, input_paths, output_dir=None):
+        """批量转换的默认实现：逐个调用单文件转换。
+
+        返回与输入等长的 ``[(输出路径或 None, 错误信息), ...]``。
+        支持批量的后端（如 WPS 复用 RPC 会话）会覆盖这个方法。
+        """
+        results = []
+        for input_path in input_paths:
+            if os.path.splitext(input_path)[1].lower() == '.pdf':
+                results.append((os.path.abspath(input_path), ''))
+                continue
+            try:
+                results.append((self.convert_to_pdf(input_path, output_dir),
+                                ''))
+            except Exception as exc:
+                results.append((None, str(exc)))
+        return results
+
     def convert_to_docx(self, input_path, output_dir=None):
         """把旧版 .doc 另存为 .docx（读取 Word 表格用）。
 

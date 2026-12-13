@@ -91,6 +91,25 @@ class DocumentConverter:
             except Exception:
                 raise exc
 
+    def convert_to_pdfs(self, input_paths, output_dir=None):
+        """批量转 PDF，返回与输入等长的 ``[(路径或 None, 错误), ...]``。
+
+        优先用当前后端的批量实现（一次会话转多个）；整体失败时改用另一个
+        可用后端的批量实现。单个文件的失败由后端写进对应结果项，不影响其余。
+        """
+        inputs = list(input_paths)
+        backend = self.backend
+        try:
+            return backend.convert_to_pdfs(inputs, output_dir=output_dir)
+        except Exception as exc:
+            fallback = self._fallback_backend(backend)
+            if fallback is None:
+                raise
+            try:
+                return fallback.convert_to_pdfs(inputs, output_dir=output_dir)
+            except Exception:
+                raise exc
+
     def _fallback_backend(self, current):
         """另一个可用的后端（没有就返回 None）。"""
         for cls in _BACKEND_CLASSES:

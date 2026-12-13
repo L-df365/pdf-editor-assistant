@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import random
 import shutil
@@ -166,6 +167,93 @@ class PyWpsRpcBackend(ConversionBackend):
 
     def convert_to_pdf(self, input_path, output_dir=None):
         return self._convert(input_path, output_dir, 'pdf')
+
+    def convert_to_pdfs(self, input_paths, output_dir=None):
+        """批量转换：一次 Xvfb + 一个 worker 进程，复用 RPC 会话。
+
+        返回与输入等长的列表，元素是 ``(输出路径或 None, 错误信息)``。
+        PDF 直接透传（不启动 WPS），无需转换的类型走同一个 worker。
+        """
+        inputs = list(input_paths)
+        results = [(None, '') for _ in inputs]
+        jobs = []
+        for index, input_path in enumerate(inputs):
+            absolute = os.path.abspath(input_path)
+            ext = os.path.splitext(absolute)[1].lower()
+            if ext == '.pdf':
+                results[index] = (absolute, '')
+                continue
+            output_path = self.build_output_path(absolute, output_dir,
+                                                 ext='.pdf')
+            jobs.append({'src': absolute, 'dst': output_path,
+                         'index': index})
+
+        if not jobs:
+            return results
+
+        if not self.is_available():
+            raise RuntimeError(self.unavailable_reason())
+
+        worker = os.path.join(os.path.dirname(__file__), 'wps_worker.py')
+        jobs_file = os.path.join(tempfile.mkdtemp(prefix='pdf_edit_batch_'),
+                                 'jobs.json')
+        result_file = os.path.join(os.path.dirname(jobs_file), 'result.json')
+        pidfile = os.path.join(os.path.dirname(jobs_file), 'wps.pid')
+        payload = {'jobs': [{'src': job['src'], 'dst': job['dst']}
+                            for job in jobs]}
+        with open(jobs_file, 'w', encoding='utf-8') as f:
+            json.dump(payload, f, ensure_ascii=False)
+
+        env = os.environ.copy()
+        wps_dir = find_wps_lib_dir()
+        if wps_dir:
+            old_ld = env.get('LD_LIBRARY_PATH', '')
+            env['LD_LIBRARY_PATH'] = (
+                wps_dir + (os.pathsep + old_ld if old_ld else ''))
+
+        cmd = [sys.executable, worker, '--batch', jobs_file, result_file,
+               pidfile]
+        display = None
+        try:
+            display = _start_virtual_display(env)
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, env=env, start_new_session=True)
+            try:
+                stdout, stderr = proc.communicate(timeout=CONVERT_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    proc.communicate(timeout=5)
+                except Exception:
+                    pass
+                raise RuntimeError('WPS 批量转换超时（{} 秒）'.format(
+                    CONVERT_TIMEOUT))
+
+            report = {}
+            if os.path.exists(result_file):
+                try:
+                    with open(result_file, encoding='utf-8') as f:
+                        report = json.load(f)
+                except (OSError, ValueError):
+                    report = {}
+            details = list(report.get('results', []))
+            if len(details) < len(jobs):
+                details += [{'ok': False, 'error': ''}] * (len(jobs) - len(details))
+            for job, detail in zip(jobs, details):
+                if detail.get('ok') and os.path.exists(job['dst']):
+                    results[job['index']] = (job['dst'], '')
+                else:
+                    error = detail.get('error') or (stderr or stdout or '').strip()
+                    results[job['index']] = (None, error[-2000:])
+            return results
+        finally:
+            _kill_wps_process(pidfile)
+            _stop_virtual_display(display)
+            shutil.rmtree(os.path.dirname(jobs_file), ignore_errors=True)
 
     def convert_to_docx(self, input_path, output_dir=None):
         """旧版 .doc → .docx（命名名单要读 Word 里的表格）。"""

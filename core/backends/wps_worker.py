@@ -6,9 +6,18 @@
     python3 wps_worker.py <input> <output> [pidfile] [pdf|docx]
 
 退出码：0 成功，1 转换失败，2 参数错误。
+
+批量模式（供一次插入多个文件复用同一个 RPC 会话）::
+
+    python3 wps_worker.py --batch <jobs.json> <result.json> [pidfile]
+
+jobs.json 形如 ``{"jobs": [{"src": ..., "dst": ...}, ...]}``；
+result.json 写回 ``{"results": [{"ok": bool, "error": str}, ...]}``，
+顺序与 jobs 一致。个别文件失败只记在对应结果里，不影响其它文件。
 """
 
 import fcntl
+import json
 import os
 import shlex
 import shutil
@@ -305,8 +314,215 @@ def _convert_impress(src, dst, pidfile):
             pass
 
 
+def _batch_convert(jobs, pidfile):
+    """在一个 RPC 会话里连续转换多个文件。
+
+    ``jobs`` 是 ``[{src, dst}, ...]``，返回等长的 ``[{ok, error}, ...]``。
+    按组件类型分组：同类型共用一次 Application（Writer/Calc/Impress 各一个），
+    把 N 次冷启动压到最多 3 次。单个文件失败不影响其余文件。
+    """
+    from pywpsrpc.common import QtApp
+    global _qapp
+    if _qapp is None:
+        _qapp = QtApp([sys.argv[0]])
+
+    groups = {'writer': [], 'calc': [], 'impress': []}
+    for index, job in enumerate(jobs):
+        ext = os.path.splitext(job['src'])[1].lower()
+        if ext in WRITER_EXTS:
+            groups['writer'].append(index)
+        elif ext in CALC_EXTS:
+            groups['calc'].append(index)
+        elif ext in IMPRESS_EXTS:
+            groups['impress'].append(index)
+        else:
+            raise RuntimeError('不支持的文件类型: {}'.format(ext))
+
+    results = [{'ok': False, 'error': '未处理'} for _ in jobs]
+    runners = (
+        ('writer', _batch_writer),
+        ('calc', _batch_calc),
+        ('impress', _batch_impress),
+    )
+    for kind, runner in runners:
+        indexes = groups[kind]
+        if not indexes:
+            continue
+        try:
+            runner(jobs, indexes, results, pidfile)
+        except Exception as exc:
+            # 整组失败（拿不到 Application 等）：逐个标记，继续下一组
+            for index in indexes:
+                results[index] = {'ok': False, 'error': str(exc)}
+    return results
+
+
+def _batch_writer(jobs, indexes, results, pidfile):
+    from pywpsrpc.rpcwpsapi import createWpsRpcInstance, wpsapi
+
+    hr, rpc = createWpsRpcInstance()
+    _check(hr, 'createWpsRpcInstance')
+    _apply_compat_path(rpc, 'wps')
+    hr, app = rpc.getWpsApplication()
+    _check(hr, 'getWpsApplication')
+    _save_process_pid(rpc, pidfile)
+
+    no_save = int(wpsapi.WdSaveOptions.wdDoNotSaveChanges)
+    pdf_format = int(wpsapi.WdExportFormat.wdExportFormatPDF)
+    try:
+        _silence_writer(app, wpsapi)
+        for index in indexes:
+            job = jobs[index]
+            doc = None
+            try:
+                hr, doc = app.Documents.Open(
+                    job['src'], ConfirmConversions=False, ReadOnly=True,
+                    AddToRecentFiles=False, Visible=False)
+                _check(hr, 'Documents.Open')
+                hr = doc.SaveAs(job['dst'], FileFormat=pdf_format)
+                _check(hr, 'Document.SaveAs(PDF)')
+                results[index] = {'ok': True, 'error': ''}
+            except Exception as exc:
+                results[index] = {'ok': False, 'error': str(exc)}
+            finally:
+                if doc is not None:
+                    try:
+                        doc.Close(SaveChanges=no_save)
+                    except Exception:
+                        pass
+    finally:
+        try:
+            app.Quit()
+        except Exception:
+            pass
+
+
+def _batch_calc(jobs, indexes, results, pidfile):
+    from pywpsrpc.rpcetapi import createEtRpcInstance, etapi
+
+    hr, rpc = createEtRpcInstance()
+    _check(hr, 'createEtRpcInstance')
+    _apply_compat_path(rpc, 'et')
+    hr, app = rpc.getEtApplication()
+    _check(hr, 'getEtApplication')
+    _save_process_pid(rpc, pidfile)
+
+    try:
+        _silence_calc(app)
+        for index in indexes:
+            job = jobs[index]
+            book = None
+            try:
+                hr, book = app.Workbooks.Open(
+                    job['src'], ReadOnly=True, AddToMru=False)
+                _check(hr, 'Workbooks.Open')
+                hr = book.ExportAsFixedFormat(
+                    etapi.XlFixedFormatType.xlTypePDF, job['dst'])
+                _check(hr, 'Workbook.ExportAsFixedFormat(PDF)')
+                results[index] = {'ok': True, 'error': ''}
+            except Exception as exc:
+                results[index] = {'ok': False, 'error': str(exc)}
+            finally:
+                if book is not None:
+                    try:
+                        book.Close()
+                    except Exception:
+                        pass
+    finally:
+        try:
+            app.Quit()
+        except Exception:
+            pass
+
+
+def _batch_impress(jobs, indexes, results, pidfile):
+    from pywpsrpc.rpcwppapi import createWppRpcInstance, wppapi
+
+    hr, rpc = createWppRpcInstance()
+    _check(hr, 'createWppRpcInstance')
+    _apply_compat_path(rpc, 'wpp')
+    hr, app = rpc.getWppApplication()
+    _check(hr, 'getWppApplication')
+    _save_process_pid(rpc, pidfile)
+
+    try:
+        _silence_impress(app, wppapi)
+        for index in indexes:
+            job = jobs[index]
+            pres = None
+            try:
+                hr, pres = app.Presentations.Open(
+                    job['src'], ReadOnly=int(wppapi.MsoTriState.msoTrue),
+                    WithWindow=int(wppapi.MsoTriState.msoFalse))
+                _check(hr, 'Presentations.Open')
+                hr = pres.ExportAsFixedFormat(
+                    job['dst'], wppapi.PpFixedFormatType.ppFixedFormatTypePDF)
+                _check(hr, 'Presentation.ExportAsFixedFormat(PDF)')
+                results[index] = {'ok': True, 'error': ''}
+            except Exception as exc:
+                results[index] = {'ok': False, 'error': str(exc)}
+            finally:
+                if pres is not None:
+                    try:
+                        pres.Close()
+                    except Exception:
+                        pass
+    finally:
+        try:
+            app.Quit()
+        except Exception:
+            pass
+
+
+def _batch_main(argv):
+    """``--batch <jobs.json> <result.json> [pidfile]``。"""
+    if len(argv) not in (4, 5):
+        sys.stderr.write(
+            'usage: wps_worker.py --batch <jobs.json> <result.json> [pidfile]\n')
+        return 2
+
+    jobs_file = os.path.abspath(argv[2])
+    result_file = os.path.abspath(argv[3])
+    pidfile = os.path.abspath(argv[4]) if len(argv) == 5 else None
+    try:
+        with open(jobs_file, encoding='utf-8') as f:
+            spec = json.load(f)
+        jobs = spec['jobs']
+        for job in jobs:
+            os.makedirs(os.path.dirname(os.path.abspath(job['dst'])),
+                        exist_ok=True)
+            if os.path.exists(job['dst']):
+                os.remove(job['dst'])
+        results = _batch_convert(jobs, pidfile)
+        failed = [r['error'] for r in results if not r['ok']]
+        for job, result in zip(jobs, results):
+            if result['ok']:
+                if (not os.path.exists(job['dst'])
+                        or os.path.getsize(job['dst']) == 0):
+                    result['ok'] = False
+                    result['error'] = 'WPS 未生成文件'
+        with open(result_file, 'w', encoding='utf-8') as f:
+            json.dump({'results': results}, f, ensure_ascii=False)
+        return 0 if not failed else 1
+    except Exception as exc:
+        traceback.print_exc()
+        sys.stderr.write('WPS 批量转换失败: {}\n'.format(exc))
+        # 尽量把失败原因写回结果文件，让上层知道发生了什么
+        try:
+            with open(result_file, 'w', encoding='utf-8') as f:
+                json.dump({'results': [], 'error': str(exc)}, f,
+                          ensure_ascii=False)
+        except OSError:
+            pass
+        return 1
+
+
 def main(argv=None):
     global _qapp
+
+    argv = list(sys.argv if argv is None else argv)
+    if len(argv) >= 2 and argv[1] == '--batch':
+        return _batch_main(argv)
 
     argv = list(sys.argv if argv is None else argv)
     if len(argv) not in (3, 4, 5):
