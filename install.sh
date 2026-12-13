@@ -41,22 +41,23 @@ elif command -v dnf &> /dev/null; then
 elif command -v pacman &> /dev/null; then
     PKG="pacman"
 else
-    echo -e "${RED}无法检测包管理器，请手动安装: python3 python3-tk python3-pip xdg-utils${NC}"
+    echo -e "${RED}无法检测包管理器，请手动安装: python3 python3-tk python3-pip xdg-utils desktop-file-utils xvfb python3-cups poppler-utils ghostscript${NC}"
     exit 1
 fi
 
 if [ "$PKG" = "apt-get" ]; then
     $SUDO apt-get update -qq
     $SUDO apt-get install -y -qq python3 python3-tk python3-pip \
-        xdg-utils desktop-file-utils
+        xdg-utils desktop-file-utils xvfb python3-cups poppler-utils ghostscript
 elif [ "$PKG" = "dnf" ]; then
     $SUDO dnf install -y python3 python3-tkinter python3-pip \
-        xdg-utils desktop-file-utils
+        xdg-utils desktop-file-utils xorg-x11-server-Xvfb python3-cups \
+        poppler-utils ghostscript
 else
     $SUDO pacman -S --noconfirm python tk python-pip \
-        xdg-utils desktop-file-utils
+        xdg-utils desktop-file-utils xorg-server-xvfb libcups poppler ghostscript
 fi
-echo -e "${GREEN}  系统依赖已安装（不包含 WPS / LibreOffice）${NC}"
+echo -e "${GREEN}  系统依赖已安装（含静默转换与打印依赖；不含 WPS / LibreOffice）${NC}"
 
 echo -e "${YELLOW}[2/5] 安装 Python 依赖...${NC}"
 PIP_ARGS="-q -r $SCRIPT_DIR/requirements.txt -i $PIP_MIRROR"

@@ -5,6 +5,7 @@ import pymupdf
 import tempfile
 from .converter import DocumentConverter
 from .formats import IMAGE_EXTS
+from .log import record
 
 #: 文档实例编号：同一个 PDFDocument 换文件时 revision 会重新数，
 #: 光看 revision 会让新文件的页图沿用旧文件的缓存。
@@ -161,8 +162,8 @@ class PDFDocument:
         if self.doc is not None:
             try:
                 self.doc.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                record('pdf', '关闭文档时出错', exc)
             self.doc = None
             self.filepath = None
             self._touch()
@@ -341,8 +342,8 @@ class PDFDocument:
             remapped.append([level, title, new_page])
         try:
             self.doc.set_toc(remapped)
-        except Exception:
-            pass
+        except Exception as exc:
+            record('pdf', '重算书签页码失败', exc)
 
     def delete_page(self, page_num):
         if self.page_count <= 1:
@@ -390,7 +391,8 @@ class PDFDocument:
                 self.doc.save(tmp, garbage=4, deflate=True)
                 self.doc.close()
                 shutil.move(tmp, filepath)
-            except Exception:
+            except Exception as exc:
+                record('pdf', '保存 PDF 失败', exc)
                 if os.path.exists(tmp):
                     try:
                         os.remove(tmp)
@@ -401,7 +403,8 @@ class PDFDocument:
                     try:
                         if self.doc.is_closed:
                             self.doc = pymupdf.open(filepath)
-                    except Exception:
+                    except Exception as reopen_exc:
+                        record('pdf', '保存失败后重新打开文档失败', reopen_exc)
                         self.doc = None
                 raise
             self.doc = pymupdf.open(filepath)

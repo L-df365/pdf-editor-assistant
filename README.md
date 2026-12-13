@@ -259,9 +259,9 @@ invoices and ID cards often reference KaiTi/SimSun as CID fonts without
 embedding them; when Ghostscript substitutes a font, entire runs of digits and
 letters disappear (and QR codes get mangled). The app therefore converts to
 grayscale itself: `pdftocairo` embeds the system fonts, Ghostscript only
-converts colours, and Poppler produces the final PostScript. This needs
-`pdftocairo` (poppler-utils) and `gs` on the machine; the print panel says so
-when either is missing.
+converts colours, and Poppler produces the final PostScript. The installer adds
+`pdftocairo` (poppler-utils) and `gs`; the print panel says so when either is
+missing.
 
 `core/print_core/` is the single implementation of printing — no tkinter, no
 PyMuPDF. Printing the open document (`print_single`) and batch printing
@@ -319,7 +319,7 @@ pdf-editor-assistant/
 │   ├── design-system.md # Design system
 │   ├── print-plan.md    # Print feature plan
 │   └── ui/              # Screenshots
-└── tools/uitest.py      # UI self-test: synthesised real mouse events (215 checks)
+└── tools/uitest.py      # UI self-test: synthesised real mouse events (253 checks)
 ```
 
 ---
@@ -352,7 +352,7 @@ and Pillow.
 - [ ] Page numbering
 - [x] PDF split (per page / every N pages / ranges, name lists)
 - [x] Multi-select thumbnails and extract the selection into a new PDF
-- [ ] PDF merge (combine several files into one)
+- [x] PDF merge (covered by batch-inserting several PDFs; no separate entry point)
 - [ ] Cross-platform packaging (PyInstaller)
 - [ ] Dark mode
 
@@ -361,12 +361,15 @@ and Pillow.
 ## Development
 
 ```bash
-xvfb-run -a python3 tools/uitest.py      # UI self-test (215 checks, no display needed)
+python3 -m pip install -r requirements.txt -r tools/requirements-test.txt
+python3 -m unittest discover -s tests -v   # Unit tests
+xvfb-run -a python3 tools/uitest.py       # UI self-test (253 checks, no display needed)
 ```
 
 The self-test drives the real code paths with synthesised mouse events
 (click / drag / hover / right-click) and never touches a real printer
-(the CUPS connection is faked).
+(the CUPS connection is faked). It exits non-zero on failure, so it can be
+wired straight into CI.
 
 ---
 

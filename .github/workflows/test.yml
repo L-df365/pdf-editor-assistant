@@ -1,0 +1,38 @@
+name: tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 python3-pip python3-tk \
+            xvfb poppler-utils ghostscript desktop-file-utils
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install -q -r requirements.txt -r tools/requirements-test.txt
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  ui-smoke:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 python3-pip python3-tk \
+            xvfb poppler-utils ghostscript desktop-file-utils
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install -q -r requirements.txt -r tools/requirements-test.txt
+      - name: UI self-test
+        timeout-minutes: 15
+        run: xvfb-run -a python3 tools/uitest.py

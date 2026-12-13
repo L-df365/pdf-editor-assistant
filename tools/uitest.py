@@ -20,8 +20,12 @@ import tkinter as tk  # noqa: E402
 
 from gui.main_window import MainWindow  # noqa: E402
 
-SHOTS = '/tmp/opencode/ui-tk'
-FIXTURES = '/tmp/pyw'
+SHOTS = os.environ.get(
+    'PDF_EDIT_UI_SHOTS',
+    os.path.join(tempfile.gettempdir(), 'pdf-editor-ui-tk'))
+FIXTURES = os.environ.get(
+    'PDF_EDIT_UI_FIXTURES',
+    os.path.join(tempfile.gettempdir(), 'pdf-editor-fixtures'))
 PDF = os.path.join(FIXTURES, 'many.pdf')
 SMALL_PDF = os.path.join(FIXTURES, 'six.pdf')
 PNG = os.path.join(FIXTURES, 'photo.png')
@@ -67,6 +71,8 @@ def check(name, ok, detail=''):
 
 
 def shot(name):
+    if not shutil.which('import'):
+        return
     subprocess.run(['import', '-window', 'root',
                     os.path.join(SHOTS, name + '.png')])
 
@@ -775,7 +781,7 @@ def run(app):
 
             # 跑队列
             window._start()
-            for _ in range(40):
+            for _ in range(80):
                 pump(app, 0.1)
                 if len(fake.jobs) >= 2:
                     break
@@ -822,7 +828,8 @@ def run(app):
         # 点第 2 行的 ↓：它应该和第 3 行换位
         rows = tree.get_children()
         box = tree.bbox(rows[1])
-        tree.event_generate('<Button-1>', x=column_x(len(tree['columns'])),
+        tree.event_generate('<Button-1>',
+                            x=column_x(len(tree['columns']) - 1),
                             y=box[1] + 5)
         pump(app, 0.2)
         moved = [job.name for job in window.queue.jobs]
@@ -832,7 +839,8 @@ def run(app):
         # 点第 3 行的 ↑：换回去
         rows = tree.get_children()
         box = tree.bbox(rows[2])
-        tree.event_generate('<Button-1>', x=column_x(len(tree['columns']) - 1),
+        tree.event_generate('<Button-1>',
+                            x=column_x(len(tree['columns']) - 2),
                             y=box[1] + 5)
         pump(app, 0.2)
         back = [job.name for job in window.queue.jobs]
@@ -1504,7 +1512,7 @@ def run(app):
               str(rail.selected_pages()))
 
         rail.canvas.focus_set()
-        rail.canvas.event_generate('<Escape>')
+        rail.canvas.event_generate('<KeyPress>', keysym='Escape')
         pump(app)
         check('Esc 收起多选，只留当前页', rail.selected_pages() == [4],
               str(rail.selected_pages()))
@@ -2162,7 +2170,9 @@ def main():
     app.root.update()
     app.root.after(300, lambda: (run(app), False)[-1])
     app.root.mainloop()
+    failed = [r for r in RESULTS if not r[1]]
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

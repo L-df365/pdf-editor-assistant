@@ -9,6 +9,8 @@ import json
 import os
 import tempfile
 
+from .log import record
+
 RECENT_LIMIT = 8
 
 #: XDG_CONFIG_HOME 可能被设成空串，这时要退回默认路径，
@@ -61,8 +63,8 @@ def push_recent(path):
             json.dump({'recent': items}, f, ensure_ascii=False)
         os.replace(tmp_path, RECENT_PATH)
         tmp_path = None
-    except OSError:
-        pass
+    except OSError as exc:
+        record('settings', '写入最近文件列表失败', exc)
     finally:
         # 写失败会留下临时文件，顺手清掉
         if tmp_path and os.path.exists(tmp_path):
@@ -85,8 +87,8 @@ def save_backend(name):
             json.dump({'backend': name}, f, ensure_ascii=False)
         os.replace(tmp_path, CONFIG_PATH)
         tmp_path = None
-    except OSError:
-        pass
+    except OSError as exc:
+        record('settings', '保存转换后端设置失败', exc)
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:

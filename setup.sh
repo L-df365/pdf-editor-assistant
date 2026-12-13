@@ -19,7 +19,7 @@ if command -v python3 &> /dev/null; then
 elif command -v python &> /dev/null; then
     PYTHON=python
 else
-    echo -e "${RED}Python not found. Please install Python 3.6+${NC}"
+    echo -e "${RED}Python not found. Please install Python 3.8+${NC}"
     exit 1
 fi
 echo -e "${GREEN}  Found: $($PYTHON --version)${NC}"
@@ -51,6 +51,13 @@ else
     echo -e "${YELLOW}  LibreOffice 未安装（应用内选择时会提示安装）${NC}"
 fi
 echo "  办公套件不随应用安装；应用里选 WPS 还是 LibreOffice 后，会自动配上对应的转换支持。"
+if $PYTHON -c "import cups" &> /dev/null \
+   && command -v pdftocairo &> /dev/null \
+   && command -v gs &> /dev/null; then
+    echo -e "${GREEN}  打印依赖可用（cups / pdftocairo / gs）${NC}"
+else
+    echo -e "${YELLOW}  打印依赖未就绪（需要 python3-cups、poppler-utils、ghostscript）${NC}"
+fi
 
 # Install Python dependencies
 echo -e "${YELLOW}[4/4] Installing Python dependencies...${NC}"

@@ -239,7 +239,7 @@ site-packages —— 不联网、不编译，也不需要 Qt5 开发包。只有
 经常把楷体/宋体当成 CID 引用却没内嵌字体，gs 顶替字体时会把数字和字母
 整段吞掉（二维码也会花）。所以应用先在本地转灰度 —— `pdftocairo` 把系统
 字体真正嵌入，Ghostscript 只做颜色转换 —— 再交给 Poppler 出 PostScript。
-需要本机装有 `pdftocairo`（poppler-utils）和 `gs`，缺了打印面板会提示。
+安装脚本会一并装上 `pdftocairo`（poppler-utils）和 `gs`；若缺失，打印面板会提示。
 
 `core/print_core/` 是打印的唯一实现，不依赖 tkinter 也不依赖 PyMuPDF；
 主程序打印当前文档（`print_single`）和批量打印（`print_batch`）走的是
@@ -298,7 +298,7 @@ pdf-editor-assistant/
 │   ├── design-system.md # 设计系统
 │   ├── print-plan.md    # 打印功能方案
 │   └── ui/              # 界面截图
-└── tools/uitest.py      # 界面自测：合成真实鼠标事件（215 项）
+└── tools/uitest.py      # 界面自测：合成真实鼠标事件（253 项）
 ```
 
 ---
@@ -330,7 +330,7 @@ pdf-editor-assistant/
 - [ ] 页码编号
 - [x] PDF 拆分（每页 / 每 N 页 / 按范围，支持表格名单命名）
 - [x] 缩略图多选提取所选页为新文件（Ctrl / Shift 多选）
-- [ ] PDF 合并（多文件合成一份）
+- [x] PDF 合并（由批量插入多个 PDF 覆盖，无需独立入口）
 - [ ] 跨平台打包 (PyInstaller)
 - [ ] 暗色模式
 
@@ -339,11 +339,13 @@ pdf-editor-assistant/
 ## 开发
 
 ```bash
-xvfb-run -a python3 tools/uitest.py      # 界面自测（215 项，不需要显示器）
+python3 -m pip install -r requirements.txt -r tools/requirements-test.txt
+python3 -m unittest discover -s tests -v   # 单元测试
+xvfb-run -a python3 tools/uitest.py       # 界面自测（253 项，不需要显示器）
 ```
 
 自测用合成鼠标事件走真实链路（点击 / 拖拽 / 悬停 / 右键），不碰真打印机
-（CUPS 连接是假的）。
+（CUPS 连接是假的）；失败时返回非零退出码，可直接接 CI。
 
 ---
 

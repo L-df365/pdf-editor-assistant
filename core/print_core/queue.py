@@ -9,6 +9,7 @@
 
 import threading
 
+from ..log import record
 from . import backend
 from .errors import PrintError
 from .jobs import PrintState
@@ -162,5 +163,5 @@ class PrintQueue:
         if self.on_event:
             try:
                 self.on_event(job, state, message)
-            except Exception:
-                pass
+            except Exception as exc:
+                record('print', '打印事件回调失败', exc)

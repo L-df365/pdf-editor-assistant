@@ -9,6 +9,7 @@ import threading
 from core.backends import installer
 from core.pdf_document import PDFDocument
 from core.settings import load_backend, load_recent, save_backend
+from core.log import ensure_log, record
 from gui.backend_dialog import BackendDialog
 from core import formats, naming
 from core.settings import push_recent
@@ -159,6 +160,7 @@ class MainWindow:
     def _menu_help(self):
         return build([
             ('快捷键', self._show_shortcuts, accel_label('Ctrl+/')),
+            ('查看运行日志', self._open_log),
             ('关于本应用', self._show_about),
         ])
 
@@ -455,8 +457,8 @@ class MainWindow:
         self._last_backend = name
         try:
             save_backend(name)
-        except OSError:
-            pass
+        except OSError as exc:
+            record('settings', '保存转换后端设置失败', exc)
         self._refresh_facts()
         self._update_status('转换后端已切换：{}'.format(label))
 
@@ -665,8 +667,8 @@ class MainWindow:
 
         try:
             save_backend(name)
-        except OSError:
-            pass
+        except OSError as exc:
+            record('settings', '保存转换后端设置失败', exc)
 
         if url:
             try:
@@ -727,8 +729,8 @@ class MainWindow:
             return
         try:
             self.doc.dispose()      # 清掉历史快照、转换出来的临时 PDF
-        except Exception:
-            pass
+        except Exception as exc:
+            record('app', '退出时清理临时文件失败', exc)
         self.root.destroy()
 
     def _bind_shortcuts(self):
@@ -843,6 +845,7 @@ class MainWindow:
         try:
             self.doc.export_page_image(page_num, path)
         except Exception as e:
+            record('export', '导出页面图片失败', e)
             ErrorPanel.show(self.root, '导出失败',
                             '这一页没能存成图片。', detail=str(e))
             return
@@ -1007,6 +1010,7 @@ class MainWindow:
             self._update_status('已保存')
             self._update_title()
         except Exception as e:
+            record('save', '保存当前 PDF 失败', e)
             ErrorPanel.show(
                 self.root, '保存失败',
                 '文件可能是只读的，或者所在目录没有写入权限。',
@@ -1027,6 +1031,7 @@ class MainWindow:
             self._update_status('已保存 {}'.format(os.path.basename(path)))
             self._update_title()
         except Exception as e:
+            record('save', '保存当前 PDF 失败', e)
             ErrorPanel.show(
                 self.root, '保存失败',
                 '文件可能是只读的，或者所在目录没有写入权限。',
@@ -1180,6 +1185,7 @@ class MainWindow:
         self._converting = False
         self.root.config(cursor='')
         if error is not None:
+            record('insert', '插入文件失败', error)
             ErrorPanel.show(
                 self.root, '插入失败',
                 '这个文件没能转成页面。如果它正被 WPS 或 Word 打开着，'
@@ -1198,6 +1204,9 @@ class MainWindow:
 
         if failed:
             names = '、'.join(os.path.basename(r['path']) for r in failed)
+            for r in failed:
+                record('insert', '插入失败：{}'.format(
+                    os.path.basename(r['path'])), r['error'])
             ErrorPanel.show(
                 self.root, '有 {} 个文件没插进去'.format(len(failed)),
                 '其余文件已经插好了。{} 没能转成页面 —— 如果它正被 WPS 或 '
@@ -1216,6 +1225,19 @@ class MainWindow:
 
     def _do_insert(self, filepath, position):
         self._do_insert_many([filepath], position)
+
+    def _open_log(self):
+        path = ensure_log()
+        try:
+            import subprocess
+            subprocess.Popen(
+                ['xdg-open', path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as exc:
+            record('app', '打开日志文件失败', exc)
+            ErrorPanel.show(self.root, '打不开日志',
+                            '日志文件在：{}'.format(path),
+                            detail=str(exc))
 
     def _show_about(self):
         InfoPanel.show(
