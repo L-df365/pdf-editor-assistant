@@ -110,6 +110,52 @@ def px(value):
     return max(1, int(round(value * _SCALING)))
 
 
+def set_window_geometry(win, width, height, min_width=None, min_height=None):
+    """按 DPI 设置窗口尺寸和最小尺寸。
+
+    字体和控件内部尺寸会随 tk scaling 放大，窗口外框若还用设计稿像素，
+    右侧面板就被挤窄，中文选项只能露出半截（批量打印/重命名最明显）。
+    """
+    win_width, win_height = px(width), px(height)
+    if min_width is not None:
+        win.minsize(min(px(min_width), win_width),
+                    min(px(min_height or height), win_height))
+    win.geometry('{}x{}'.format(win_width, win_height))
+    return win_width, win_height
+
+
+def fit_paned_children(paned, parent, first_child=None):
+    """给 PanedWindow 各栏设置不小于内容的最小宽度，并把分隔条放到位。
+
+    ttk 不会自动按内容给分栏兜底：高 DPI 下字体变大，按权重分出来的
+    宽度可能小于控件请求宽度，中文标签就被裁掉。这里在窗口映射后按
+    reqwidth 重新分配，并在空间不足时按比例收缩，避免整窗溢出。
+    """
+    try:
+        names = list(paned.panes())
+        if not names:
+            return
+        widths = []
+        for name in names:
+            try:
+                child = parent.nametowidget(name)
+                widths.append(max(child.winfo_reqwidth(), 1))
+            except (tk.TclError, ValueError):
+                widths.append(1)
+        total = sum(widths)
+        if total <= 0:
+            return
+        available = max(paned.winfo_width(), 1)
+        ratio = min(1.0, available / float(total))
+        for name, width in zip(names, widths):
+            paned.paneconfigure(name, minsize=max(1, int(width * ratio)))
+        if first_child is not None and first_child == names[0]:
+            paned.sashpos(0, min(widths[0],
+                                 max(1, paned.winfo_width() - widths[-1])))
+    except (tk.TclError, ValueError, IndexError):
+        pass
+
+
 # --------------------------------------------------------------------------
 # 主题
 # --------------------------------------------------------------------------
@@ -419,6 +465,11 @@ def _configure_styles(style):
 def init_theme(root):
     """初始化设计系统。必须在创建任何控件之前调用。"""
     global UI_FONT, DISPLAY_FONT, NUM_FONT, _SCALING
+
+    # 新 Tk 实例会换掉底层 Tcl 解释器；上一轮缓存的 tkfont.Font 还绑在
+    # 已销毁的实例上，再量文字就会抛 "application has been destroyed"。
+    from gui.widgets import clear_font_cache
+    clear_font_cache()
 
     try:
         _SCALING = float(root.tk.call('tk', 'scaling')) or 1.0

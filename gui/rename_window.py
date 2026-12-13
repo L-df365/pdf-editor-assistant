@@ -7,8 +7,9 @@ from tkinter import ttk
 from core import naming, renaming
 from gui.file_sheet import FileSheet
 from gui.feedback import toast
-from gui.theme import (DANGER, INK, INK_2, INK_3, SURFACE, font,
-                        init_theme, px)
+from gui.theme import (DANGER, INK, INK_2, INK_3, SURFACE,
+                        fit_paned_children, font, init_theme, px,
+                        set_window_geometry)
 from gui.widgets import FlatButton, Segmented
 
 
@@ -32,8 +33,7 @@ class RenameWindow(object):
         init_theme(self.root)
         self.frame = self.root
         self.root.title('批量重命名')
-        self.root.geometry('1120x720')
-        self.root.minsize(960, 560)
+        set_window_geometry(self.root, 1120, 720, 960, 560)
 
         self.items = []
         self.entries = []
@@ -56,6 +56,7 @@ class RenameWindow(object):
         self.table_use_var = tk.BooleanVar(value=False)
 
         self._build()
+        self.root.after(60, self._place_sash)
 
     # ------------------------------------------------------------------
     def _build(self):
@@ -74,6 +75,7 @@ class RenameWindow(object):
                                                                padx=12)
 
         paned = ttk.PanedWindow(self.frame, orient='horizontal')
+        self._paned = paned
         paned.pack(fill='both', expand=True)
         left = ttk.Frame(paned, style='Surface.TFrame')
         paned.add(left, weight=4)
@@ -121,6 +123,10 @@ class RenameWindow(object):
         paned.add(right, weight=3)
         self._build_rename_panel(right)
 
+    def _place_sash(self):
+        """左右分栏按内容宽度分配：命名规则面板不能被挤到裁字。"""
+        fit_paned_children(self._paned, self.root)
+
     def _build_rename_panel(self, parent):
         tk.Label(parent, text='命名规则', bg=SURFACE, fg=INK,
                  font=font('h2', 'bold')).pack(anchor='w', pady=(12, 4))
@@ -165,13 +171,13 @@ class RenameWindow(object):
                      anchor='w', pady=(14, 4))
         ps = ttk.Frame(parent, style='Surface.TFrame')
         ps.pack(fill='x')
-        tk.Label(ps, text='前', width=2, bg=SURFACE,
-                 fg=INK_3, font=font('meta')).pack(side='left')
+        tk.Label(ps, text='前', bg=SURFACE,
+                 fg=INK_3, font=font('meta')).pack(side='left', padx=(0, 4))
         self.prefix_entry = ttk.Entry(ps, width=20)
         self.prefix_entry.pack(side='left', padx=2)
         self.prefix_entry.bind('<KeyRelease>', self._refresh)
-        tk.Label(ps, text='后', width=2, bg=SURFACE,
-                 fg=INK_3, font=font('meta')).pack(side='left', padx=(10, 0))
+        tk.Label(ps, text='后', bg=SURFACE,
+                 fg=INK_3, font=font('meta')).pack(side='left', padx=(10, 4))
         self.suffix_entry = ttk.Entry(ps, width=20)
         self.suffix_entry.pack(side='left', padx=2)
         self.suffix_entry.bind('<KeyRelease>', self._refresh)
@@ -190,13 +196,13 @@ class RenameWindow(object):
                    variant='secondary').pack(side='left', padx=(6, 0))
         opts = ttk.Frame(parent, style='Surface.TFrame')
         opts.pack(fill='x', pady=(4, 4))
-        tk.Label(opts, text='工作表', width=4, bg=SURFACE,
+        tk.Label(opts, text='工作表', bg=SURFACE,
                  fg=INK_3, font=font('meta')).pack(side='left')
         self.sheet_box = ttk.Combobox(opts, state='disabled', width=14)
         self.sheet_box.pack(side='left', padx=2)
         self.sheet_box.bind('<<ComboboxSelected>>', self._on_table_sheet)
-        tk.Label(opts, text='列', width=1, bg=SURFACE,
-                 fg=INK_3, font=font('meta')).pack(side='left', padx=(8, 0))
+        tk.Label(opts, text='列', bg=SURFACE,
+                 fg=INK_3, font=font('meta')).pack(side='left', padx=(8, 4))
         self.column_box = ttk.Combobox(opts, state='disabled', width=12)
         self.column_box.pack(side='left', padx=2)
         self.column_box.bind('<<ComboboxSelected>>', self._on_table_column)
@@ -208,7 +214,7 @@ class RenameWindow(object):
                        command=self._recalc, bg=SURFACE).pack(side='left')
         self.table_hint = tk.Label(parent, text='可选：Excel / CSV / Word 中取一列。',
                                    bg=SURFACE, fg=INK_3, font=font('meta'),
-                                   anchor='w', wraplength=360)
+                                   anchor='w', wraplength=px(360))
         self.table_hint.pack(anchor='w', pady=(2, 0))
 
     def _pick_table(self):
@@ -276,7 +282,7 @@ class RenameWindow(object):
         self.search_entry = ttk.Entry(row, width=18)
         self.search_entry.pack(side='left')
         self.search_entry.bind('<KeyRelease>', self._refresh)
-        tk.Label(row, text='→', width=1, bg=SURFACE, fg=INK_3,
+        tk.Label(row, text='→', bg=SURFACE, fg=INK_3,
                  font=font('meta')).pack(side='left', padx=6)
         self.replace_entry = ttk.Entry(row, width=18)
         self.replace_entry.pack(side='left')
@@ -287,7 +293,9 @@ class RenameWindow(object):
         check.pack(side='left', padx=8)
         self._case_row = ttk.Frame(parent, style='Surface.TFrame')
         self._case_row.pack(fill='x', pady=(4, 0))
-        tk.Label(self._case_row, text='大小写', width=2, bg=SURFACE,
+        # 这里不能用 width=2：Tk 的 width 是字符数，中文「大小写」会被
+        # 截成半个词；让标签按文字自然宽度显示。
+        tk.Label(self._case_row, text='大小写', bg=SURFACE,
                  fg=INK_3, font=font('meta')).pack(side='left')
         self.case_choice = Segmented(
             self._case_row,
@@ -298,7 +306,7 @@ class RenameWindow(object):
 
         self.hint = tk.Label(parent, text='', bg=SURFACE, fg=INK_3,
                              font=font('meta'), anchor='w', justify='left',
-                             wraplength=360)
+                             wraplength=px(360))
         self.hint.pack(anchor='w', pady=(12, 0))
 
     # ------------------------------------------------------------------

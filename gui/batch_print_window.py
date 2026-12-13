@@ -21,7 +21,8 @@ from core.print_core.errors import PrintError
 from gui.feedback import Sheet, toast
 from gui.print_options import PrintOptionsForm
 from gui.theme import (ACCENT, DANGER, INK, INK_2, INK_3, LINE, PAPER, SURFACE,
-                        font, init_theme, px)
+                        fit_paned_children, font, init_theme, px,
+                        set_window_geometry)
 from gui.widgets import FlatButton
 
 #: 表格列：(表头, 宽度)
@@ -66,15 +67,13 @@ class BatchPrintWindow:
             self.root = tk.Tk()
             init_theme(self.root)
             self.root.title('批量打印')
-            self.root.geometry('1140x700')
-            self.root.minsize(880, 560)
+            set_window_geometry(self.root, 1140, 700, 880, 560)
             self.frame = self.root
         else:
             self.root = parent
             self.win = tk.Toplevel(parent)
             self.win.title('批量打印')
-            self.win.geometry('1140x700')
-            self.win.minsize(880, 560)
+            set_window_geometry(self.win, 1140, 700, 880, 560)
             self.frame = self.win
         self._printers = []
         self._printer = None
@@ -96,14 +95,8 @@ class BatchPrintWindow:
         self._refresh_rows()
 
     def _place_sash(self):
-        """左右分栏的比例：左边队列宽，右边参数区够放下。"""
-        try:
-            width = self.frame.winfo_width()
-            if width > 100:
-                self.frame.children[list(self.frame.children)[0]].sashpos(
-                    0, int(width * 0.56))
-        except Exception:
-            pass
+        """左右分栏按内容宽度分配：右侧参数区不能被挤到裁掉中文。"""
+        fit_paned_children(self._paned, self.root)
 
     def _build_top(self):
         bar = ttk.Frame(self.frame, style='Surface.TFrame')
@@ -130,6 +123,7 @@ class BatchPrintWindow:
 
     def _build_body(self):
         paned = ttk.PanedWindow(self.frame, orient='horizontal')
+        self._paned = paned
         paned.pack(fill='both', expand=True)
 
         # 左：队列
@@ -214,7 +208,7 @@ class BatchPrintWindow:
         pane = ttk.Frame(self.frame, style='Surface.TFrame')
         pane.pack(fill='both', expand=False, padx=12, pady=8)
         pane.pack_propagate(False)
-        pane.configure(height=110)
+        pane.configure(height=px(110))
         self.log = tk.Text(pane, height=5, font=font('num'), bg=PAPER,
                             fg=INK_2, relief='flat', highlightbackground=LINE,
                             highlightthickness=1, wrap='word')

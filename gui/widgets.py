@@ -79,6 +79,13 @@ def text_width(spec, text):
     return value
 
 
+def clear_font_cache():
+    """丢弃绑定到前一个 Tk 实例的 Font 对象和测量结果。"""
+    _FONT_CACHE.clear()
+    _METRIC_CACHE.clear()
+    _WIDTH_CACHE.clear()
+
+
 class FlatButton(tk.Canvas):
     """圆角按钮。"""
 
