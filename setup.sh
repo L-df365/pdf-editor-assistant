@@ -40,7 +40,7 @@ if $PYTHON -c "import pywpsrpc" &> /dev/null \
    && { [ -e /opt/kingsoft/wps-office/office6/librpcwpsapi_sysqt5.so ] \
         || [ -e /usr/lib/office6/librpcwpsapi_sysqt5.so ] \
         || [ -e /opt/apps/cn.wps.wps-office/files/kingsoft/wps-office/office6/librpcwpsapi_sysqt5.so ]; } \
-   && command -v Xvfb &> /dev/null; then
+   && command -v xvfb-run &> /dev/null; then
     echo -e "${GREEN}  WPS 静默后端可用${NC}"
 else
     echo -e "${YELLOW}  WPS 转换支持未就绪（应用会自动补上，不用你编译）${NC}"
