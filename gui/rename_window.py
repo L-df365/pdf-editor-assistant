@@ -8,7 +8,7 @@ from core import naming, renaming
 from gui.file_sheet import FileSheet
 from gui.feedback import toast
 from gui.theme import (DANGER, INK, INK_2, INK_3, SURFACE, font,
-                        init_theme)
+                        init_theme, px)
 from gui.widgets import FlatButton, Segmented
 
 
@@ -94,7 +94,7 @@ class RenameWindow(object):
             center = column in ('up', 'down', 'remove')
             self.tree.heading(column, text=label,
                              anchor='center' if center else 'w')
-            self.tree.column(column, width=width,
+            self.tree.column(column, width=px(width),
                              stretch=(column == 'name'),
                              anchor='center' if center else 'w')
         vsb = ttk.Scrollbar(left, orient='vertical',

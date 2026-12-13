@@ -21,7 +21,7 @@ from core.print_core.errors import PrintError
 from gui.feedback import Sheet, toast
 from gui.print_options import PrintOptionsForm
 from gui.theme import (ACCENT, DANGER, INK, INK_2, INK_3, LINE, PAPER, SURFACE,
-                        font, init_theme)
+                        font, init_theme, px)
 from gui.widgets import FlatButton
 
 #: 表格列：(表头, 宽度)
@@ -160,7 +160,7 @@ class BatchPrintWindow:
                                   selectmode='extended')
         for title, width in COLUMNS:
             self.tree.heading(title, text=title, anchor='w')
-            self.tree.column(title, width=width,
+            self.tree.column(title, width=px(width),
                              stretch=(title == '文件名'), anchor='w')
         vsb = ttk.Scrollbar(left, orient='vertical', command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)

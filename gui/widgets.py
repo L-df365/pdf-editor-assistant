@@ -10,7 +10,7 @@ from tkinter import ttk
 
 from gui.draw import rounded_photo
 from gui.theme import (ACCENT, ACCENT_DEEP, ACCENT_TINT, DANGER, DANGER_DEEP,
-                        DANGER_TINT, INK, INK_2, INK_3, LINE, PAPER, font)
+                        DANGER_TINT, INK, INK_2, INK_3, LINE, PAPER, font, px)
 
 RADIUS = 6
 PAD_X = 12
@@ -190,16 +190,16 @@ class FlatButton(tk.Canvas):
                   if self._text else 0)
         icon_w = (text_width(self._icon_font_spec, self._icon)
                   if self._icon else 0)
-        gap = 5 if (icon_w and text_w) else 0
-        width = text_w + icon_w + gap + PAD_X * 2
+        gap = px(5) if (icon_w and text_w) else 0
+        width = text_w + icon_w + gap + px(PAD_X) * 2
         if self._width:
             width = max(self._width, width)
         # 用 ascent+descent 而不是 linespace：中日韩字体的行高很大，
         # 直接用 linespace 会让按钮看起来又高又空。
         text_h = (font_metric(self._font_spec, 'ascent')
                   + font_metric(self._font_spec, 'descent'))
-        # 中日韩字体的字面框偏大，封顶后按钮更紧凑
-        height = max(min(int(text_h), 18), 16) + PAD_Y * 2
+        # 封顶/下限按 DPI 缩放：高缩放下文字比 18px 还高，写死会把字压扁
+        height = max(min(int(text_h), px(18)), px(16)) + px(PAD_Y) * 2
         return int(width), int(height)
 
     def _redraw(self):
@@ -224,21 +224,25 @@ class FlatButton(tk.Canvas):
 
         # 圆角用 PIL 渲染成抗锯齿的图（Canvas 画的圆角是硬边，锯齿重）
         if fill or border:
-            self._photo = rounded_photo(alloc_w, alloc_h, RADIUS, fill, border)
+            self._photo = rounded_photo(alloc_w, alloc_h, px(RADIUS),
+                                        fill, border)
             self.create_image(0, 0, image=self._photo, anchor='nw')
         if self._focus and self._state == 'normal':
+            inset = px(2)
             self._focus_photo = rounded_photo(
-                alloc_w - 4, alloc_h - 4, RADIUS - 1, None, ACCENT, 2)
-            self.create_image(2, 2, image=self._focus_photo, anchor='nw')
+                alloc_w - inset * 2, alloc_h - inset * 2, px(RADIUS - 1),
+                None, ACCENT, px(2))
+            self.create_image(inset, inset, image=self._focus_photo,
+                              anchor='nw')
 
-        x = PAD_X
+        x = px(PAD_X)
         mid = alloc_h / 2
         if self._icon:
             self.create_text(x, mid, text=self._icon, anchor='w',
                              fill=fg, font=self._icon_font)
             x += text_width(self._icon_font_spec, self._icon)
             if self._text:
-                x += 5
+                x += px(5)
         if self._text:
             self.create_text(x, mid, text=self._text, anchor='w',
                              fill=fg, font=self._font)
@@ -428,15 +432,15 @@ class Chip(tk.Canvas):
         self.delete('all')
         text_w = (text_width(self._font_spec, self._text)
                   if self._text else 0)
-        width = text_w + self._pad_x * 2
+        width = text_w + px(self._pad_x) * 2
         # 和按钮一样用 ascent+descent：中日韩字体的 linespace 很高，
         # 用 linespace 会让色块比旁边的按钮高出一截
         text_h = (font_metric(self._font_spec, 'ascent')
                   + font_metric(self._font_spec, 'descent'))
-        height = max(min(int(text_h), 18), 16) + self._pad_y * 2
+        height = max(min(int(text_h), px(18)), px(16)) + px(self._pad_y) * 2
         self.configure(width=width, height=height)
         if self._text:
-            self._photo = rounded_photo(width, height, RADIUS,
+            self._photo = rounded_photo(width, height, px(RADIUS),
                                         self._bg_color)
             self.create_image(0, 0, image=self._photo, anchor='nw')
             self.create_text(width / 2, height / 2, text=self._text,

@@ -97,6 +97,19 @@ def font(kind='body', weight=''):
 # --------------------------------------------------------------------------
 
 SPACE = {'xs': 4, 'sm': 8, 'md': 12, 'lg': 16, 'xl': 24, 'xxl': 32}
+
+#: 系统 DPI 缩放（init_theme 时读取 tk scaling）。字体按点数渲染会随
+#: 缩放变大，但 Treeview 行高、按钮/列的像素尺寸不会自动跟着变 ——
+#: 不缩放就会出现「字挤在一起」的堆叠压缩。凡是需要和字体垂直对齐的
+#: 像素尺寸，一律用 px() 换算。
+_SCALING = 1.0
+
+
+def px(value):
+    """把设计稿里的像素值按系统 DPI 缩放（四舍五入，最小 1）。"""
+    return max(1, int(round(value * _SCALING)))
+
+
 # --------------------------------------------------------------------------
 # 主题
 # --------------------------------------------------------------------------
@@ -388,12 +401,13 @@ def _configure_styles(style):
          borderwidth=0, relief='flat')
 
     # 列表 / 树
+    # 行高必须随 DPI 缩放：字体按点渲染会变大，写死的行高会把字挤成堆叠
     _set(style, 'Treeview', background=PAPER, fieldbackground=PAPER,
          foreground=INK, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
-         rowheight=26, font=font('body'))
+         rowheight=px(26), font=font('body'))
     _set(style, 'Paper.Treeview', background=PAPER, fieldbackground=PAPER,
          foreground=INK, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
-         rowheight=26, font=font('body'))
+         rowheight=px(26), font=font('body'))
     _set(style, 'Paper.Treeview.Heading', background=SURFACE,
          foreground=INK, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
          relief='flat', font=font('meta', 'bold'), borderwidth=1)
@@ -404,7 +418,12 @@ def _configure_styles(style):
 
 def init_theme(root):
     """初始化设计系统。必须在创建任何控件之前调用。"""
-    global UI_FONT, DISPLAY_FONT, NUM_FONT
+    global UI_FONT, DISPLAY_FONT, NUM_FONT, _SCALING
+
+    try:
+        _SCALING = float(root.tk.call('tk', 'scaling')) or 1.0
+    except (tk.TclError, ValueError):
+        _SCALING = 1.0
 
     families = set(tkfont.families(root))
     UI_FONT = _first_available(families, UI_FAMILIES) or 'TkDefaultFont'
