@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=批量打印
+Name[zh_CN]=批量打印
+Comment=把一批文件按各自参数打印出来
+Comment[zh_CN]=把一批文件按各自参数打印出来
+Exec=/usr/bin/pdf-editor --print %U
+TryExec=/usr/bin/pdf-editor
+Icon=application-pdf
+Terminal=false
+Categories=Office;
+StartupNotify=true

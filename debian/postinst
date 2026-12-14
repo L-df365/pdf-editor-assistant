@@ -1,0 +1,185 @@
+#!/bin/sh
+set -e
+
+APP_DIR=/usr/share/pdf-editor-assistant
+VENDOR="$APP_DIR/vendor"
+LIB="$VENDOR/lib"
+
+log() { echo "[pdf-editor-assistant] $*"; }
+
+# ---------------------------------------------------------------------------
+# 1. 安装 Python 运行依赖到应用私有目录，不碰系统 site-packages。
+#    随包 vendor/ 里是构建机架构对应的 wheel（x86_64 或 aarch64）。
+#    postinst 按当前机器架构挑选：匹配就直接离线解包；不匹配就尝试联网
+#    下载对应架构的 wheel；都不行只告警，不中断安装（程序主体仍在）。
+# ---------------------------------------------------------------------------
+if [ "$1" = "configure" ]; then
+    /usr/bin/python3 - "$VENDOR" "$LIB" <<'PYEOF'
+import glob, os, platform, subprocess, sys, zipfile
+
+vendor, lib = sys.argv[1], sys.argv[2]
+os.makedirs(lib, exist_ok=True)
+
+def arch_of(machine):
+    if machine in ('aarch64', 'arm64'):
+        return 'aarch64'
+    if machine in ('x86_64', 'amd64'):
+        return 'x86_64'
+    return machine
+
+def tag_ok(path, arch):
+    """wheel 的平台标签是否匹配当前架构（纯 py3 wheel 永远匹配）。"""
+    name = os.path.basename(path)
+    if 'none-any' in name:
+        return True
+    return arch in name
+
+arch = arch_of(platform.machine())
+wheels = glob.glob(os.path.join(vendor, '*.whl'))
+matched = [w for w in wheels if tag_ok(w, arch)]
+unmatched = [w for w in wheels if not tag_ok(w, arch)]
+
+print('[pdf-editor-assistant] 架构 {}，随包 wheel {} 个，匹配 {} 个'.format(
+    arch, len(wheels), len(matched)))
+
+if unmatched and not matched:
+    print('[pdf-editor-assistant] 随包 wheel 与本机架构不符，尝试联网下载…')
+    try:
+        subprocess.check_call([
+            sys.executable, '-m', 'pip', 'install', '--target', lib,
+            '--only-binary=:all:',
+            '-r', os.path.join('/usr/share/pdf-editor-assistant',
+                               'requirements.txt'),
+        ], timeout=300)
+        print('[pdf-editor-assistant] 已联网安装依赖')
+    except Exception as exc:
+        print('[pdf-editor-assistant] 警告：依赖自动安装失败：{}'.format(exc))
+    sys.exit(0)
+
+for wheel in matched:
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            archive.extractall(lib)
+    except Exception as exc:
+        print('[pdf-editor-assistant] 解包 {} 失败：{}'.format(
+            os.path.basename(wheel), exc))
+
+# 校验核心依赖是否真的能导入；没有就再尝试联网兜底
+probe = subprocess.run(
+    [sys.executable, '-c', 'import fitz, PIL'],
+    env=dict(os.environ, PYTHONPATH=lib),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if probe.returncode != 0:
+    print('[pdf-editor-assistant] 核心依赖校验失败，尝试联网兜底…')
+    try:
+        subprocess.check_call([
+            sys.executable, '-m', 'pip', 'install', '--target', lib,
+            '-r', '/usr/share/pdf-editor-assistant/requirements.txt',
+        ], timeout=300)
+    except Exception as exc:
+        print('[pdf-editor-assistant] 警告：联网兜底失败：{}'.format(exc))
+print('[pdf-editor-assistant] 运行依赖已就绪：{}'.format(lib))
+PYEOF
+fi
+
+# ---------------------------------------------------------------------------
+# 2. 刷新桌面数据库，让菜单出现“PDF 内嵌编辑助手”。
+# ---------------------------------------------------------------------------
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+
+# ---------------------------------------------------------------------------
+# 3. 绑定为 PDF 默认打开方式（开箱即用），但务必“可恢复”：
+#    - 先把用户原来的默认关联备份到 ~/.config/pdf-editor-assistant/mime-backup.txt
+#    - postrm 卸载时读备份恢复，绝不把用户关联改得回不去
+#    - 直接改 mimeapps.list 文件，不依赖 sudo/xdg-mime（本机 sudo setuid 损坏）
+# ---------------------------------------------------------------------------
+TARGETS=""
+if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    TARGETS="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+else
+    TARGETS="$(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $6}')"
+fi
+
+if [ "$1" = "configure" ] && [ -n "$TARGETS" ]; then
+    /usr/bin/python3 - $TARGETS <<'PYEOF'
+import os, sys
+
+APP = 'pdf-editor-assistant.desktop'
+MIME = 'application/pdf'
+homes = [h for h in sys.argv[1:] if h and os.path.isdir(h)]
+
+def default_in(path):
+    """读取 mimeapps.list 的 [Default Applications] 里 application/pdf 的值。"""
+    if not os.path.isfile(path):
+        return ''
+    section = ''
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            s = line.strip()
+            if s.startswith('[') and s.endswith(']'):
+                section = s
+            elif section == '[Default Applications]' and s.startswith(MIME + '='):
+                values = s.split('=', 1)[1].split(';')
+                for v in values:
+                    if v.strip():
+                        return v.strip()
+    return ''
+
+def set_default(path, desktop):
+    """在 [Default Applications] 段精确设置/替换 application/pdf。"""
+    lines, out = [], []
+    section = ''
+    done = False
+    with open(path, encoding='utf-8', errors='replace') as f:
+        lines = f.readlines()
+    for line in lines:
+        s = line.strip()
+        if s.startswith('[') and s.endswith(']'):
+            section = s
+            if section == '[Default Applications]' and not done:
+                # 进入目标段，稍后在该段末尾插入
+                pass
+        if section == '[Default Applications]' and s.startswith(MIME + '='):
+            out.append('{}={}\n'.format(MIME, desktop))
+            done = True
+        else:
+            out.append(line)
+    if not done:
+        # 没有该键：在 [Default Applications] 段内第一行后追加
+        insert_at = None
+        for i, line in enumerate(out):
+            if line.strip() == '[Default Applications]':
+                insert_at = i + 1
+                break
+        if insert_at is None:
+            out.append('\n[Default Applications]\n')
+            insert_at = len(out)
+        out.insert(insert_at, '{}={}\n'.format(MIME, desktop))
+    with open(path, 'w', encoding='utf-8') as f:
+        f.writelines(out)
+
+for home in homes:
+    cfgdir = os.path.join(home, '.config', 'pdf-editor-assistant')
+    try:
+        os.makedirs(cfgdir, exist_ok=True)
+    except OSError:
+        continue
+    backup = os.path.join(cfgdir, 'mime-backup.txt')
+    mimeapps = os.path.join(home, '.config', 'mimeapps.list')
+    old = default_in(mimeapps)
+    if not os.path.exists(backup):
+        with open(backup, 'w', encoding='utf-8') as f:
+            f.write(old)
+        print('[pdf-editor-assistant] 备份原 PDF 默认关联：{}'.format(old or '(无)'))
+    set_default(mimeapps, APP)
+    print('[pdf-editor-assistant] 已为 {} 绑定 PDF 默认打开方式'.format(home))
+PYEOF
+fi
+
+log "安装完成。启动命令：pdf-editor [文件.pdf]"
+log "PDF 默认打开方式已设为本应用；卸载时会自动恢复为安装前的关联。"
+log "转换后端（WPS / LibreOffice）请在应用内选择，不会自动安装办公套件。"
+
+exit 0

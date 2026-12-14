@@ -118,6 +118,46 @@ cd pdf-editor-assistant-offline-*
 > 自己构建离线包：在联网机器上运行 `PYTHON=/usr/bin/python3 ./package.sh`，
 > 产物在 `dist/`。
 
+### Debian / 麒麟 deb 包（双击安装）
+
+Release 里也提供 `pdf-editor-assistant_*_all.deb`，适合麒麟 / 统信 / Ubuntu
+等 Debian 系桌面，用软件中心或 `dpkg -i` 安装：
+
+```bash
+sudo dpkg -i pdf-editor-assistant_*_all.deb
+sudo apt-get install -f          # 如提示缺系统依赖
+pdf-editor                       # 或开始菜单搜索「PDF 内嵌编辑助手」
+```
+
+deb 的设计要点：
+
+- **本体架构无关**（`Architecture: all`）：内含程序代码、启动器、文档，以及
+  三个开始菜单入口——「PDF 内嵌编辑助手」（主程序，双击 PDF 默认进它）、
+  「批量打印」和「批量重命名」（后两个是无页面管理的轻量工具，启动更快）。
+- **安装即设为 PDF 默认打开方式**：开箱即用，双击 PDF 直接进入本应用。
+  安装前会把你原来的默认关联备份到
+  `~/.config/pdf-editor-assistant/mime-backup.txt`，**卸载时自动恢复**，
+  不会把关联改得回不去；升级不影响该关联。
+- **Python 依赖按架构自动装**：安装脚本探测本机架构，从包内 `vendor/` 挑
+  匹配的预编译 wheel 解包到应用私有目录（`vendor/lib`，不污染系统 Python）；
+  架构不匹配时尝试联网下载。
+- **WPS 桥接插件按需装**：`pywpsrpc` 的预编译 wheel 随包放在 `wheels/`，
+  但**不随本体安装**——只有在应用里选了 WPS 后端，才会探测架构并装上
+  匹配的插件。没装 WPS 或选 LibreOffice 的用户不会被多余组件打扰。
+- **卸载干净**：`sudo apt-get remove pdf-editor-assistant` 会同时恢复安装前的
+  PDF 默认打开方式；其余用户配置保留在 `~/.config/pdf-editor-assistant`。
+
+自己构建（不需要 debhelper，只要有 `dpkg-deb`）：
+
+```bash
+./build-deb.sh                   # 产物：dist/pdf-editor-assistant_<版本>_all.deb
+SKIP_DOWNLOAD=1 ./build-deb.sh   # 复用已下载的 wheel，离线重建
+```
+
+> 包内 `vendor/` 的 wheel 是构建机架构（x86_64 或 aarch64）。要给另一种
+> 架构出包，请在该架构机器上重新运行 `build-deb.sh`；本体仍是 all 架构，
+> 差别只在随包 wheel 与 postinst 的架构探测结果。
+
 ### 独立批量打印
 
 ```bash

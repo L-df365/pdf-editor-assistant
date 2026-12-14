@@ -142,6 +142,48 @@ cd pdf-editor-assistant-offline-*
 > own bundle on a networked machine: `PYTHON=/usr/bin/python3 ./package.sh`
 > (output in `dist/`).
 
+### Debian / Kylin .deb package
+
+Releases also include `pdf-editor-assistant_*_all.deb` for Debian-based desktops
+(Kylin, UOS, Ubuntu). Install with the software center or `dpkg`:
+
+```bash
+sudo dpkg -i pdf-editor-assistant_*_all.deb
+sudo apt-get install -f          # if system dependencies are missing
+pdf-editor                       # or search "PDF Editor Assistant" in the menu
+```
+
+How the package is laid out:
+
+- **Architecture-independent core** (`Architecture: all`): code, launcher, docs,
+  and three menu entries — the main editor (default for PDF files) plus
+  standalone batch-print and batch-rename tools.
+- **Set as default PDF handler on install**: double-clicking a PDF opens the app
+  out of the box. Your previous default is backed up to
+  `~/.config/pdf-editor-assistant/mime-backup.txt` and **restored on removal**;
+  upgrades leave it untouched.
+- **Architecture-aware Python deps**: the post-install script detects the
+  machine architecture and unpacks matching prebuilt wheels from `vendor/` into
+  an app-private directory (`vendor/lib`, no pollution of system Python); it
+  falls back to a networked install if no wheel matches.
+- **On-demand WPS bridge**: the `pywpsrpc` wheel ships in `wheels/` but is **not**
+  installed with the core. It is detected and installed only when you pick the
+  WPS backend in the app. LibreOffice / no-suite users get no extra components.
+- **Clean removal**: `sudo apt-get remove pdf-editor-assistant` also restores the
+  PDF handler that was set before installation. Other user config in
+  `~/.config/pdf-editor-assistant` is kept.
+
+Build your own (no debhelper needed, just `dpkg-deb`):
+
+```bash
+./build-deb.sh                   # output: dist/pdf-editor-assistant_<version>_all.deb
+SKIP_DOWNLOAD=1 ./build-deb.sh   # reuse downloaded wheels, offline rebuild
+```
+
+> Wheels in `vendor/` are for the build machine's architecture (x86_64 or
+> aarch64). To target the other architecture, rebuild on a machine of that
+> architecture; the core package stays `all` either way.
+
 ### Standalone batch printing
 
 ```bash

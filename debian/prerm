@@ -1,0 +1,3 @@
+#!/bin/sh
+# 卸载前不做破坏性操作；用户数据与配置保留在 ~/.config/pdf-editor-assistant。
+exit 0

@@ -1,0 +1,5 @@
+#!/bin/sh
+# 启动器：把应用私有依赖目录注入 PYTHONPATH，不污染系统 site-packages。
+APP_DIR=/usr/share/pdf-editor-assistant
+export PYTHONPATH="${APP_DIR}/vendor/lib${PYTHONPATH:+:${PYTHONPATH}}"
+exec /usr/bin/python3 "${APP_DIR}/main.py" "$@"

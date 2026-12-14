@@ -2,6 +2,10 @@
 
 ## v1.4.1 (未发布)
 
+### 新增
+
+- **Debian / 麒麟 deb 包**：新增 `debian/` 打包配置与 `build-deb.sh`，直接用 `dpkg-deb` 构建、不依赖 debhelper。本体 `Architecture: all`，含程序、启动器、三个 desktop 入口（主程序 + 批量打印 + 批量重命名）与文档。安装即绑定为 PDF 默认打开方式（开箱即用），但先把原关联备份到 `~/.config/pdf-editor-assistant/mime-backup.txt`，卸载时自动恢复、升级不受影响；直接读写 `mimeapps.list`，不依赖本机可能损坏的 `sudo`/`xdg-mime`。postinst 探测本机架构，从随包 `vendor/` 挑匹配的预编译 wheel 解包到应用私有 `vendor/lib`（不污染系统 Python），架构不符时联网兜底。`pywpsrpc` 桥接 wheel 随包但按需装——只在应用内选择 WPS 后端时才由 `installer.py` 探测架构安装。README_CN/README 同步安装与构建说明。
+
 ### 修复
 
 - WPS 整合模式下转换失败（`0x80000008`）：转换子进程使用一次性准备的多组件模式配置，用户桌面与真实配置不变；改用应用自建 Xvfb 虚拟屏，全程静默且无需 `xvfb-run`。

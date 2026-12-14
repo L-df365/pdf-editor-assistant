@@ -1,0 +1,7 @@
+pdf-editor-assistant (1.4.1) kylin; urgency=medium
+
+  * Deb package: architecture-independent core with runtime wheel detection.
+  * Add image stamp, watermark, page number and flatten (deliverable copy).
+  * Fix clipboard screenshot paste (Qt/Tk/PIL fallback) and overlay selection.
+
+ -- L-df365 <l-df365@users.noreply.github.com>  Mon, 14 Dec 2026 10:30:00 +0800

@@ -1,0 +1,75 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    # 真正卸载才恢复；升级时 $1 是 upgrade，不动默认关联。
+    TARGETS=""
+    if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+        TARGETS="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+    else
+        TARGETS="$(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $6}')"
+    fi
+
+    # 直接改 mimeapps.list，不依赖 sudo/xdg-mime（本机 sudo setuid 损坏）
+    /usr/bin/python3 - $TARGETS <<'PYEOF'
+import os, sys
+
+APP = 'pdf-editor-assistant.desktop'
+MIME = 'application/pdf'
+homes = [h for h in sys.argv[1:] if h and os.path.isdir(h)]
+
+def rewrite(path, restore):
+    """restore 非空：把 application/pdf 设回该值；否则删除本应用那条。"""
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding='utf-8', errors='replace') as f:
+        lines = f.readlines()
+    out, section, done = [], '', False
+    for line in lines:
+        s = line.strip()
+        if s.startswith('[') and s.endswith(']'):
+            section = s
+        if section == '[Default Applications]' and s.startswith(MIME + '='):
+            if restore:
+                out.append('{}={}\n'.format(MIME, restore))
+            # restore 为空则整行丢弃
+            done = True
+        else:
+            out.append(line)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.writelines(out)
+    return done
+
+for home in homes:
+    backup = os.path.join(home, '.config', 'pdf-editor-assistant', 'mime-backup.txt')
+    if not os.path.isfile(backup):
+        continue
+    with open(backup, encoding='utf-8', errors='replace') as f:
+        old = f.read().strip()
+    mimeapps = os.path.join(home, '.config', 'mimeapps.list')
+    rewritten = rewrite(mimeapps, old if old and old != APP else '')
+    # 老式位置也清一遍
+    legacy = os.path.join(home, '.local', 'share', 'applications', 'mimeapps.list')
+    rewrite(legacy, old if old and old != APP else '')
+    if not rewritten and not old:
+        # 原本没有默认值：mimeapps.list 里若还残留本应用条目，精确删掉
+        if os.path.isfile(mimeapps):
+            with open(mimeapps, encoding='utf-8', errors='replace') as f:
+                lines = f.readlines()
+            with open(mimeapps, 'w', encoding='utf-8') as f:
+                f.writelines(l for l in lines if not (
+                    l.strip().startswith(MIME + '=') and APP in l))
+    try:
+        os.remove(backup)
+    except OSError:
+        pass
+    print('[pdf-editor-assistant] 已恢复 {} 的 PDF 默认关联：{}'.format(
+        home, old or '(无)'))
+PYEOF
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=批量重命名
+Name[zh_CN]=批量重命名
+Comment=按模板批量改名文件
+Comment[zh_CN]=按模板批量改名文件
+Exec=/usr/bin/pdf-editor --rename %U
+TryExec=/usr/bin/pdf-editor
+Icon=application-pdf
+Terminal=false
+Categories=Office;
+StartupNotify=true

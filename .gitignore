@@ -8,6 +8,7 @@ Thumbs.db
 *.egg-info/
 dist/
 .pkg-stage/
+deb-build/
 build/
 .eggs/
 venv/

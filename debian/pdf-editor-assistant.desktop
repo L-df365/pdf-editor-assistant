@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=PDF 内嵌编辑助手
+Name[zh_CN]=PDF 内嵌编辑助手
+Comment=中文办公 PDF 装配、标注与批量打印工具
+Comment[zh_CN]=中文办公 PDF 装配、标注与批量打印工具
+Exec=/usr/bin/pdf-editor %U
+TryExec=/usr/bin/pdf-editor
+Icon=application-pdf
+Terminal=false
+Categories=Office;
+MimeType=application/pdf;
+StartupNotify=true

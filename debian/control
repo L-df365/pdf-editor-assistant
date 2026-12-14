@@ -1,0 +1,21 @@
+Package: pdf-editor-assistant
+Version: 1.4.1
+Section: office
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.8), python3-tk, python3-pyqt5, python3-cups,
+         xdg-utils, desktop-file-utils, xvfb, poppler-utils, ghostscript
+Maintainer: L-df365 <l-df365@users.noreply.github.com>
+Description: Chinese office PDF assembly and printing tool
+ A desktop tool for assembling, annotating and printing PDF pages in a
+ Chinese office workflow. Converts Office documents to PDF through a
+ pluggable backend (WPS silent conversion or LibreOffice headless),
+ merges/inserts/splits pages, names pages from a list, adds image stamps,
+ watermarks and page numbers, flattens a deliverable copy, and supports
+ batch printing.
+ .
+ This package contains only the architecture-independent application code.
+ Python dependencies and the optional WPS bridge wheel are installed by
+ the post-install script, which detects the machine architecture and picks
+ the matching prebuilt wheel. No office suite is installed automatically;
+ choose WPS or LibreOffice from inside the application.
