@@ -371,7 +371,7 @@ pdf-editor-assistant/
 │   ├── design-system.md # 设计系统
 │   ├── print-plan.md    # 打印功能方案
 │   └── ui/              # 界面截图
-└── tools/uitest.py      # 界面自测：合成真实鼠标事件（275 项）
+└── tools/uitest.py      # 界面自测：合成真实鼠标事件（288 项）
 ```
 
 ---
@@ -418,7 +418,7 @@ pdf-editor-assistant/
 ```bash
 python3 -m pip install -r requirements.txt -r tools/requirements-test.txt
 python3 -m unittest discover -s tests -v   # 单元测试
-xvfb-run -a python3 tools/uitest.py       # 界面自测（275 项，不需要显示器）
+xvfb-run -a python3 tools/uitest.py       # 界面自测（288 项，不需要显示器）
 ```
 
 自测用合成鼠标事件走真实链路（点击 / 拖拽 / 悬停 / 右键），不碰真打印机

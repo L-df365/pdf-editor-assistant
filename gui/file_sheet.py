@@ -28,6 +28,15 @@ INFO_WIDTH = 190
 #: 面板固定宽度。宽度跟着内容跳来跳去（选不同文件宽度就变）很不专业。
 PANEL_WIDTH = 860
 
+#: 选文件夹时的格式筛选。第一项不筛选，后面沿用全应用的类型分组。
+FOLDER_FILTERS = ((('全部可打印', formats.INSERTABLE_EXTS),)
+                  + tuple(formats.FILE_GROUPS))
+
+
+def folder_filters():
+    """给调用方一份格式筛选清单（顺序即下拉框里的顺序）。"""
+    return FOLDER_FILTERS
+
 
 def _shorten(text, limit=64):
     """太长的文本截断（详情栏高度是固定的）。"""
@@ -45,18 +54,25 @@ class FileSheet(Sheet):
 
     mode='open'   单选，PDF 文档
     mode='insert' 多选，可插入的文件类型
+    mode='folder' 选目录；multi_folder=True 时可一次选多个目录
     """
 
     _sort_key = 'name'      # 当前排序依据：name / type / mtime / size
 
     def __init__(self, parent, mode='open', current_path=None,
                  confirm_text='打开', on_browse=None, on_confirm=None,
-                 title=None, exts=None):
+                 title=None, exts=None, filters=None, filter_index=0,
+                 multi_folder=False):
         self.mode = mode
         # 只列指定类型（比如名单表格），不传就按 mode 的默认类型
         self.exts = tuple(exts) if exts else None
+        # 选文件夹时才有用：传了 filters 就显示格式下拉框
+        self.filters = tuple(filters) if filters else None
+        self.filter_index = (filter_index if self.filters
+                             and 0 <= filter_index < len(self.filters) else 0)
         self.multi = mode == 'insert'
         self.folder_mode = mode == 'folder'     # 选文件夹（批量打印用）
+        self.multi_folder = self.folder_mode and multi_folder
         self.current_path = current_path
         self.on_browse = on_browse
         self.on_confirm = on_confirm
@@ -211,6 +227,21 @@ class FileSheet(Sheet):
         """
         foot = self.button_frame
 
+        if self.folder_mode and self.filters:
+            type_row = ttk.Frame(foot, style='Paper.TFrame')
+            type_row.pack(fill='x', pady=(0, 8))
+            ttk.Label(type_row, text='文件类型', style='Paper.TLabel',
+                      font=font('meta'), foreground=INK_3).pack(side='left')
+            self.filter_box = ttk.Combobox(type_row, state='readonly',
+                                           width=16, font=font('body'))
+            self.filter_box['values'] = [label for label, _ in self.filters]
+            self.filter_box.current(self.filter_index)
+            self.filter_box.pack(side='left', padx=(8, 0))
+            self.filter_box.bind('<<ComboboxSelected>>', self._on_filter)
+            ttk.Label(type_row, text='只扫描所选类型（含子文件夹）',
+                      style='Paper.TLabel', font=font('meta'),
+                      foreground=INK_3).pack(side='left', padx=(10, 0))
+
         top = ttk.Frame(foot, style='Paper.TFrame')
         top.pack(fill='x', pady=(0, 8))
         if not self.folder_mode:
@@ -228,7 +259,7 @@ class FileSheet(Sheet):
         bottom = ttk.Frame(foot, style='Paper.TFrame')
         bottom.pack(fill='x')
 
-        if self.multi:
+        if self.multi or self.multi_folder:
             FlatButton(bottom, '全选', command=self._select_all,
                        variant='secondary', bg=PAPER).pack(side='left')
         self.selection_label = Chip(bottom, text='', bg=ACCENT_TINT, fg=ACCENT)
@@ -244,6 +275,22 @@ class FileSheet(Sheet):
         self.confirm_button.pack(side='right')
         FlatButton(bottom, '取消', command=self._cancel, variant='ghost',
                    bg=PAPER).pack(side='right', padx=(0, 8))
+
+    # ------------------------------------------------------------------
+    # 格式筛选（仅选文件夹时可选）
+    # ------------------------------------------------------------------
+
+    @property
+    def filter_exts(self):
+        """当前选中的扩展名集合；没开筛选时返回 None。"""
+        if not self.filters:
+            return None
+        return self.filters[self.filter_index][1]
+
+    def _on_filter(self, event=None):
+        index = self.filter_box.current()
+        if 0 <= index < len(self.filters):
+            self.filter_index = index
 
     # ------------------------------------------------------------------
     # 常用位置
@@ -333,7 +380,7 @@ class FileSheet(Sheet):
         self.tree.delete(*self.tree.get_children())
         self.rows = []
         try:
-            names = sorted(os.listdir(path))
+            names = sorted(os.listdir(path), key=formats.natural_key)
         except OSError:
             names = []
         for name in names:
@@ -384,14 +431,15 @@ class FileSheet(Sheet):
     def _sort_by(self, key):
         self._sort_key = key
         if key == 'name':
-            self.rows.sort(key=lambda r: (not r['dir'], r['name'].lower()))
+            self.rows.sort(key=lambda r: (not r['dir'],
+                                          formats.natural_key(r['name'])))
         elif key == 'mtime':
             self.rows.sort(key=lambda r: (not r['dir'], -r['mtime_raw']))
         elif key == 'size':
             self.rows.sort(key=lambda r: (not r['dir'], -r['size_raw']))
         elif key == 'type':
             self.rows.sort(key=lambda r: (not r['dir'], r['type'],
-                                          r['name'].lower()))
+                                          formats.natural_key(r['name'])))
         if self.folder_mode and self._up_row:
             # 「上级目录」永远排第一
             self.rows.sort(key=lambda r: r['path'] != self._up_row)
@@ -431,10 +479,28 @@ class FileSheet(Sheet):
         if row is None:
             return
         if self.folder_mode:
-            # 选文件夹：点「上级目录」直接往上走，其它目录先选中
+            # 点「上级目录」直接往上走；跨目录保留已选，方便挑多个文件夹
             if self._up_row and item == self._up_row:
                 self._load_directory(self._up_row)
                 return
+            if self.multi_folder:
+                # 和普通多选一样：点一个加一个，Shift 连选，再点一次取消
+                self.tree.focus_set()
+                shift = bool(event.state & 0x0001)
+                if shift and self._anchor:
+                    self._select_range(self._anchor, item)
+                else:
+                    selection = set(self.tree.selection())
+                    if item in selection:
+                        selection.discard(item)
+                    else:
+                        selection.add(item)
+                    self._apply_selection(selection)
+                    self._anchor = item
+                self._refresh_marks()
+                self._update_selection_label()
+                self._update_info(item)
+                return 'break'
             self.selected = {item}
             self.tree.selection_set(item)
             self._refresh_marks()
@@ -474,9 +540,16 @@ class FileSheet(Sheet):
         self.tree.selection_set(list(selection))
         self.selected = set(selection)
 
+    def _selectable_paths(self):
+        """当前列表里可以选中的路径（文件模式是文件，文件夹模式是目录）。"""
+        if self.folder_mode:
+            return [row['path'] for row in self.rows
+                    if row['path'] != self._up_row]
+        return [row['path'] for row in self.rows if not row['dir']]
+
     def _select_range(self, start, end):
         """Shift 连选：从 start 到 end 这一段都选中。"""
-        paths = [row['path'] for row in self.rows if not row['dir']]
+        paths = self._selectable_paths()
         try:
             first = paths.index(start)
             last = paths.index(end)
@@ -491,7 +564,7 @@ class FileSheet(Sheet):
     def _on_selection(self, event=None):
         """选择变化：同步选择集合、"已选"标记和右侧详情。"""
         selection = list(self.tree.selection())
-        if self.multi:
+        if self.multi or self.multi_folder:
             self.selected = set(selection)
         elif selection:
             self.selected = {selection[0]}
@@ -535,7 +608,7 @@ class FileSheet(Sheet):
 
     def _select_all(self):
         """全选：把当前列表里能选的都选上。"""
-        paths = [row['path'] for row in self.rows if not row['dir']]
+        paths = self._selectable_paths()
         self.selected = set(paths)
         for path in paths:
             if self.tree.exists(path):
@@ -545,9 +618,10 @@ class FileSheet(Sheet):
 
     def _update_selection_label(self):
         count = len(self.selected)
-        if count and self.multi:
+        if count and (self.multi or self.multi_folder):
+            unit = '文件夹' if self.multi_folder else '文件'
             self.selection_label.set_text(
-                '✓ 已选 {} 个文件'.format(count))
+                '✓ 已选 {} 个{}'.format(count, unit))
             if not self.selection_label.winfo_ismapped():
                 self.selection_label.pack(side='right', padx=(0, 12))
         else:
@@ -641,9 +715,21 @@ class FileSheet(Sheet):
 
     def _confirm(self):
         if self.folder_mode:
-            # 选文件夹：选中哪个就是哪个，没选就是当前所在目录
-            path = (sorted(self.selected)[0] if self.selected
-                    else self.directory)
+            if self.multi_folder:
+                # 多选目录：一个没选就用当前目录；结果统一给列表
+                paths = sorted(self.selected, key=formats.natural_key) \
+                    if self.selected else [self.directory]
+                paths = [path for path in paths if os.path.isdir(path)]
+                if not paths:
+                    return
+                self.result = paths
+                if self.on_confirm:
+                    self.on_confirm(paths)
+                self.destroy()
+                return
+            # 单选文件夹：选中哪个就是哪个，没选就是当前所在目录
+            path = (sorted(self.selected, key=formats.natural_key)[0]
+                    if self.selected else self.directory)
             if not os.path.isdir(path):
                 return
             self.result = path
@@ -651,7 +737,7 @@ class FileSheet(Sheet):
                 self.on_confirm(path)
             self.destroy()
             return
-        paths = sorted(self.selected)
+        paths = sorted(self.selected, key=formats.natural_key)
         if not paths:
             return
         self.result = paths

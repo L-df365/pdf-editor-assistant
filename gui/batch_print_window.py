@@ -78,6 +78,7 @@ class BatchPrintWindow:
         self._printers = []
         self._printer = None
         self.directory = os.path.expanduser('~')
+        self._folder_filter_index = 0   # 上次选文件夹时用的格式筛选
         self._rows = {}          # iid → PrintJob
         self.queue = PrintQueue(on_event=self._on_event)
         self._build()
@@ -267,35 +268,47 @@ class BatchPrintWindow:
             self.add_paths(paths)
 
     def _add_folder(self):
-        """选文件夹：用我们自己画的那个面板（比系统对话框顺手）。"""
-        from gui.file_sheet import FileSheet
+        """选文件夹：可以一次挑多个，格式筛选对所有目录一起生效。"""
+        from gui.file_sheet import FileSheet, folder_filters
         sheet = FileSheet(self.root, mode='folder',
                           current_path=self.directory,
-                          confirm_text='选择此文件夹')
-        path = sheet.wait(self.root)
-        if not path:
+                          confirm_text='选择文件夹',
+                          filters=folder_filters(),
+                          filter_index=self._folder_filter_index,
+                          multi_folder=True)
+        result = sheet.wait(self.root)
+        if not result:
             return
-        self.directory = path
+        folders = result if isinstance(result, (list, tuple)) else [result]
+        folders = [path for path in folders if os.path.isdir(path)]
+        if not folders:
+            return
+        self._folder_filter_index = sheet.filter_index
+        self.directory = folders[-1]
         paths = []
-        self._scan(path, paths, 0)
+        for folder in folders:
+            self._scan(folder, paths, 0, exts=sheet.filter_exts)
         if not paths:
-            toast(self.root, '这个文件夹里没有可打印的文件', 'warn')
+            toast(self.root, '这些文件夹里没有符合所选类型的文件', 'warn')
             return
+        if len(folders) > 1:
+            self._log('扫描了 {} 个文件夹'.format(len(folders)))
         self.add_paths(paths)
 
-    def _scan(self, directory, paths, depth):
+    def _scan(self, directory, paths, depth, exts=None):
         """递归收文件（层数与数量都有限制，免得卡住）。"""
+        allowed = exts if exts is not None else formats.INSERTABLE_EXTS
         if depth > MAX_FOLDER_DEPTH or len(paths) >= MAX_FOLDER_FILES:
             return
         try:
-            names = sorted(os.listdir(directory))
+            names = sorted(os.listdir(directory), key=formats.natural_key)
         except OSError:
             return
         for name in names:
             full = os.path.join(directory, name)
             if os.path.isdir(full):
-                self._scan(full, paths, depth + 1)
-            elif formats.ext_of(full) in formats.INSERTABLE_EXTS:
+                self._scan(full, paths, depth + 1, exts=exts)
+            elif formats.ext_of(full) in allowed:
                 paths.append(full)
                 if len(paths) >= MAX_FOLDER_FILES:
                     return
@@ -333,10 +346,11 @@ class BatchPrintWindow:
             return
         jobs = self.queue.jobs
         if mode == 'name':
-            jobs.sort(key=lambda job: job.name.lower())
+            jobs.sort(key=lambda job: formats.natural_key(job.name))
         elif mode == 'type':
             jobs.sort(key=lambda job: (formats.badge_of(job.path)
-                                       if job.path else '', job.name.lower()))
+                                       if job.path else '',
+                                       formats.natural_key(job.name)))
         elif mode in ('mtime', 'size'):
             jobs.sort(key=lambda job: self._stat_of(job, mode),
                       reverse=(mode == 'mtime'))

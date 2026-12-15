@@ -452,6 +452,8 @@ def run(app):
         sheet._place(app.root)
         pump(app, 0.3)
         check('文件夹面板能打开', sheet.winfo_ismapped(), '没打开')
+        check('未传筛选时不显示格式下拉框',
+              not hasattr(sheet, 'filter_box'), '多出来了')
         names = [sheet._row(i)['name'] for i in sheet.tree.get_children()]
         check('列表里只有目录',
               all(name.endswith('/') or name.startswith('..')
@@ -486,6 +488,163 @@ def run(app):
                 check('能回到上级目录', sheet.directory == FIXTURES,
                       sheet.directory)
         sheet.destroy()
+        pump(app, 0.2)
+
+    @step
+    def s7d2_folder_filter():
+        """选文件夹时能选格式：批量打印只收符合类型的文件。"""
+        from core import formats
+        from gui.batch_print_window import BatchPrintWindow
+        from gui.file_sheet import FileSheet, folder_filters
+
+        sheet = FileSheet(app.root, mode='folder', current_path=FIXTURES,
+                          confirm_text='选择此文件夹',
+                          filters=folder_filters())
+        sheet._place(app.root)
+        pump(app, 0.2)
+        check('文件夹面板有格式下拉框',
+              hasattr(sheet, 'filter_box')
+              and sheet.filter_box.winfo_ismapped(), '没显示')
+        check('格式筛选默认全部可打印',
+              sheet.filter_exts == formats.INSERTABLE_EXTS,
+              str(sheet.filter_exts))
+        sheet.filter_box.current(1)
+        sheet.filter_box.event_generate('<<ComboboxSelected>>')
+        pump(app, 0.1)
+        check('选 PDF 后只留 PDF 类型',
+              sheet.filter_index == 1
+              and sheet.filter_exts == formats.PDF_EXTS,
+              '{} {}'.format(sheet.filter_index, sheet.filter_exts))
+        sheet.destroy()
+
+        temp = tempfile.mkdtemp(prefix='pdf-editor-filter-')
+        try:
+            sub = os.path.join(temp, 'sub')
+            os.mkdir(sub)
+            paths = [os.path.join(temp, 'a.pdf'),
+                     os.path.join(temp, 'a.docx'),
+                     os.path.join(temp, 'a.png'),
+                     os.path.join(sub, 'b.pdf')]
+            for path in paths:
+                with open(path, 'wb') as handle:
+                    handle.write(b'placeholder')
+            window = BatchPrintWindow(app.root)
+            pump(app, 0.2)
+            found = []
+            window._scan(temp, found, 0, exts=formats.PDF_EXTS)
+            check('按 PDF 扫描只收 PDF（含子文件夹）',
+                  sorted(os.path.basename(p) for p in found)
+                  == ['a.pdf', 'b.pdf'], str(found))
+            found_all = []
+            window._scan(temp, found_all, 0)
+            check('不筛选仍收全部可打印', len(found_all) == 4,
+                  str(found_all))
+            window.win.destroy()
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
+        pump(app, 0.2)
+
+    @step
+    def s7d3_multi_folder():
+        """文件夹也能多选：一次选几个目录，格式筛选对所有目录生效。"""
+        from core import formats
+        from gui.batch_print_window import BatchPrintWindow
+        from gui.file_sheet import FileSheet, folder_filters
+
+        temp = tempfile.mkdtemp(prefix='pdf-editor-multi-folder-')
+        try:
+            folders = [os.path.join(temp, name)
+                       for name in ('one', 'two', 'three')]
+            for folder in folders:
+                os.mkdir(folder)
+                with open(os.path.join(folder,
+                                       os.path.basename(folder) + '.pdf'),
+                          'wb') as handle:
+                    handle.write(b'placeholder')
+                with open(os.path.join(folder, 'a.docx'), 'wb') as handle:
+                    handle.write(b'placeholder')
+
+            sheet = FileSheet(app.root, mode='folder', current_path=temp,
+                              confirm_text='选择文件夹',
+                              filters=folder_filters(), multi_folder=True)
+            sheet._place(app.root)
+            pump(app, 0.2)
+            check('多选文件夹有全选按钮',
+                  any(getattr(child, '_text', '') == '全选'
+                      for row in sheet.button_frame.winfo_children()
+                      for child in row.winfo_children()), '没找到')
+
+            rows = [i for i in sheet.tree.get_children()
+                    if sheet._row(i)['dir'] and i != sheet._up_row]
+            for iid in rows[:2]:
+                box = sheet.tree.bbox(iid)
+                sheet.tree.event_generate('<Button-1>', x=40, y=box[1] + 5)
+                pump(app, 0.05)
+            check('能点选两个文件夹', len(sheet.selected) == 2,
+                  str(sheet.selected))
+            check('已选计数按文件夹显示',
+                  '已选 2 个文件夹' in sheet.selection_label.get_text(),
+                  sheet.selection_label.get_text())
+
+            sheet._confirm()
+            pump(app, 0.1)
+            check('多选文件夹返回路径列表',
+                  isinstance(sheet.result, list) and len(sheet.result) == 2,
+                  str(sheet.result))
+
+            window = BatchPrintWindow(app.root)
+            pump(app, 0.2)
+            found = []
+            for folder in sheet.result:
+                window._scan(folder, found, 0, exts=formats.PDF_EXTS)
+            expected = sorted(os.path.basename(folder) + '.pdf'
+                              for folder in sheet.result)
+            check('两个目录都按 PDF 扫描',
+                  sorted(os.path.basename(p) for p in found) == expected,
+                  '{} vs {}'.format(found, expected))
+            window.win.destroy()
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
+        pump(app, 0.2)
+
+    @step
+    def s7d4_natural_sort():
+        """文件名里的数字按数值排：7.1 → 7.2 → 7.10，不是字典序。"""
+        from gui.batch_print_window import BatchPrintWindow
+        from gui.file_sheet import FileSheet
+
+        temp = tempfile.mkdtemp(prefix='pdf-editor-sort-')
+        try:
+            for name in ('7.10', '7.2', '7.1'):
+                os.mkdir(os.path.join(temp, name))
+            sheet = FileSheet(app.root, mode='folder', current_path=temp)
+            sheet._place(app.root)
+            pump(app, 0.2)
+            names = [sheet._row(i)['name']
+                     for i in sheet.tree.get_children()
+                     if i != sheet._up_row]
+            check('文件夹列表按数字大小排',
+                  names == ['7.1/', '7.2/', '7.10/'], str(names))
+            sheet.destroy()
+
+            paths = [os.path.join(temp, name) for name in
+                     ('7.10.pdf', '7.2.pdf', '7.1.pdf')]
+            for path in paths:
+                with open(path, 'wb') as handle:
+                    handle.write(b'placeholder')
+            window = BatchPrintWindow(app.root)
+            pump(app, 0.2)
+            window.add_paths(paths)
+            window.sort_box.current(1)
+            window._on_sort()
+            pump(app, 0.1)
+            ordered = [job.name for job in window.queue.jobs]
+            check('打印队列按文件名自然排序',
+                  ordered == ['7.1.pdf', '7.2.pdf', '7.10.pdf'],
+                  str(ordered))
+            window.win.destroy()
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
         pump(app, 0.2)
 
     @step
@@ -857,6 +1016,61 @@ def run(app):
         sorted_names = [job.name for job in window.queue.jobs]
         check('能按文件名排序', sorted_names == sorted(names), str(sorted_names))
         window.win.destroy()
+        pump(app, 0.2)
+
+    @step
+    def s13c_rename_folder_filter():
+        """批量重命名也能多选文件夹并按类型筛选，默认仍扫所有文件。"""
+        from core import formats
+        import gui.rename_window as rw
+        from gui.rename_window import RenameWindow, RENAME_FOLDER_FILTERS
+
+        check('重命名默认项是全部文件',
+              RENAME_FOLDER_FILTERS[0][0] == '全部文件'
+              and RENAME_FOLDER_FILTERS[0][1] is None,
+              str(RENAME_FOLDER_FILTERS[0]))
+
+        temp = tempfile.mkdtemp(prefix='pdf-editor-rename-filter-')
+        try:
+            folders = [os.path.join(temp, name) for name in ('one', 'two')]
+            for folder in folders:
+                os.mkdir(folder)
+                for name in (os.path.basename(folder) + '.pdf', 'note.txt'):
+                    with open(os.path.join(folder, name), 'wb') as handle:
+                        handle.write(b'placeholder')
+
+            win = RenameWindow.__new__(RenameWindow)
+            win.root = app.root
+            win.items = []
+            win._folder_filter_index = 0
+            win._refresh = lambda: None
+
+            found = []
+            win._scan(folders[0], found, 0, exts=formats.PDF_EXTS)
+            check('重命名按 PDF 扫描只收 PDF',
+                  found == [os.path.join(folders[0], 'one.pdf')], str(found))
+
+            original = rw.FileSheet
+
+            class FakeSheet:
+                def __init__(self, parent, **kwargs):
+                    self.kwargs = kwargs
+                    self.filter_index = 1
+                    self.filter_exts = formats.PDF_EXTS
+
+                def wait(self, parent):
+                    return folders
+
+            rw.FileSheet = FakeSheet
+            try:
+                win._add_folder()
+                check('重命名多个目录都只收 PDF',
+                      sorted(os.path.basename(p) for p in win.items)
+                      == ['one.pdf', 'two.pdf'], str(win.items))
+            finally:
+                rw.FileSheet = original
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
         pump(app, 0.2)
 
     @step

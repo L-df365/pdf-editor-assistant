@@ -183,7 +183,7 @@ print(kind_of('a.xlsx'), needs_conversion('a.xlsx'))
 cd /home/oem/下载/pdf-editor-assistant
 /usr/bin/python3 -m unittest discover -s tests -v     # 单元测试
 Xvfb :110 -screen 0 1280x1024x24 &                    # UI 自测需要虚拟屏
-DISPLAY=:110 /usr/bin/python3 tools/uitest.py          # 275 项界面自测，失败返回非零
+DISPLAY=:110 /usr/bin/python3 tools/uitest.py          # 288 项界面自测，失败返回非零
 ```
 
 CI 配置在 `.github/workflows/test.yml`，提交前确保两者都通过。

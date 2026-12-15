@@ -1,6 +1,7 @@
 import datetime
 import unittest
 
+from core.formats import natural_key
 from core.naming import Namer, clean_stem, compact_pages, extract_name
 
 
@@ -51,6 +52,19 @@ class PageNameTests(unittest.TestCase):
     def test_extract_name(self):
         self.assertEqual(extract_name('/tmp/报告.pdf', [2, 3, 4]),
                          '报告 第2-4页.pdf')
+
+
+class NaturalSortTests(unittest.TestCase):
+    def test_numbers_compare_numerically(self):
+        names = ['7.10.pdf', '7.2.pdf', '7.1.pdf']
+        self.assertEqual(sorted(names, key=natural_key),
+                         ['7.1.pdf', '7.2.pdf', '7.10.pdf'])
+
+    def test_dates_compare_numerically(self):
+        names = ['2026-12-10.pdf', '2026-12-9.pdf', '2026-2-1.pdf']
+        self.assertEqual(sorted(names, key=natural_key),
+                         ['2026-2-1.pdf', '2026-12-9.pdf',
+                          '2026-12-10.pdf'])
 
 
 if __name__ == '__main__':

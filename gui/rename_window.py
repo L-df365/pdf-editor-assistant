@@ -4,7 +4,7 @@ import os
 import tkinter as tk
 from tkinter import ttk
 
-from core import naming, renaming
+from core import formats, naming, renaming
 from gui.file_sheet import FileSheet
 from gui.feedback import toast
 from gui.theme import (DANGER, INK, INK_2, INK_3, SURFACE,
@@ -23,6 +23,9 @@ COLUMNS = (
 )
 TOKENS = ('{name}', '{n}', '{N}', '{total}', '{date}', '{time}', '{ext}')
 
+#: 重命名不限可打印类型：第一项保持原来的“扫所有文件”
+RENAME_FOLDER_FILTERS = ((('全部文件', None),) + tuple(formats.FILE_GROUPS))
+
 
 class RenameWindow(object):
     MAX_FOLDER_FILES = 500
@@ -36,6 +39,7 @@ class RenameWindow(object):
         set_window_geometry(self.root, 1120, 720, 960, 560)
 
         self.items = []
+        self._folder_filter_index = 0
         self.entries = []
         self.plan_error = ''
         self.template_value = naming.DEFAULT_TEMPLATE
@@ -319,22 +323,32 @@ class RenameWindow(object):
 
     def _add_folder(self):
         sheet = FileSheet(self.root, mode='folder',
-                          title='选择文件夹', confirm_text='使用此文件夹')
-        path = sheet.wait(self.root)
-        if not path:
+                          title='选择文件夹', confirm_text='使用文件夹',
+                          filters=RENAME_FOLDER_FILTERS,
+                          filter_index=self._folder_filter_index,
+                          multi_folder=True)
+        result = sheet.wait(self.root)
+        if not result:
             return
+        folders = result if isinstance(result, (list, tuple)) else [result]
+        folders = [path for path in folders if os.path.isdir(path)]
+        if not folders:
+            return
+        self._folder_filter_index = sheet.filter_index
         found = []
-        self._scan(path, found, 0)
+        for folder in folders:
+            self._scan(folder, found, 0, exts=sheet.filter_exts)
         if found:
             self._add_paths(found)
         else:
-            toast(self.root, '这个文件夹里没有可改名的文件', 'warn')
+            toast(self.root, '这些文件夹里没有符合所选类型的文件', 'warn')
 
-    def _scan(self, directory, out, depth):
+    def _scan(self, directory, out, depth, exts=None):
+        """递归收文件；exts=None 保持原来的“什么都收”。"""
         if depth > self.MAX_FOLDER_DEPTH or len(out) >= self.MAX_FOLDER_FILES:
             return
         try:
-            names = sorted(os.listdir(directory))
+            names = sorted(os.listdir(directory), key=formats.natural_key)
         except OSError:
             return
         for name in names:
@@ -342,9 +356,10 @@ class RenameWindow(object):
                 return
             path = os.path.join(directory, name)
             if os.path.isdir(path):
-                self._scan(path, out, depth + 1)
+                self._scan(path, out, depth + 1, exts=exts)
             elif os.path.isfile(path):
-                out.append(path)
+                if exts is None or formats.ext_of(path) in exts:
+                    out.append(path)
 
     def _add_paths(self, paths):
         known = {os.path.normcase(p) for p in self.items}

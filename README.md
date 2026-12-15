@@ -403,7 +403,7 @@ pdf-editor-assistant/
 │   ├── design-system.md # Design system
 │   ├── print-plan.md    # Print feature plan
 │   └── ui/              # Screenshots
-└── tools/uitest.py      # UI self-test: synthesised real mouse events (275 checks)
+└── tools/uitest.py      # UI self-test: synthesised real mouse events (288 checks)
 ```
 
 ---
@@ -451,7 +451,7 @@ falls back to Tk and PIL when PyQt5 is unavailable.
 ```bash
 python3 -m pip install -r requirements.txt -r tools/requirements-test.txt
 python3 -m unittest discover -s tests -v   # Unit tests
-xvfb-run -a python3 tools/uitest.py       # UI self-test (275 checks, no display needed)
+xvfb-run -a python3 tools/uitest.py       # UI self-test (288 checks, no display needed)
 ```
 
 The self-test drives the real code paths with synthesised mouse events

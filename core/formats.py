@@ -4,6 +4,9 @@
 """
 
 import os
+import re
+
+_DIGITS = re.compile(r'(\d+)')
 
 PDF_EXTS = ('.pdf',)
 WORD_EXTS = ('.doc', '.docx', '.odt', '.rtf')
@@ -44,6 +47,18 @@ BADGES = {
 
 def ext_of(path):
     return os.path.splitext(path)[1].lower()
+
+
+def natural_key(text):
+    """文件名排序键：数字段按数值比，其他段按文本比。
+
+    普通字符串排序逐字符比较，'7.10' 第三个字符仍是 '1'，比 '7.2' 的 '2'
+    小，于是排到前面；日期、页码、版本号都会乱。这里把连续数字切成一段转成整数，
+    于是 7.1 < 7.2 < 7.10、12-9 < 12-10，同时大小写不敏感。
+    """
+    parts = _DIGITS.split(str(text).lower())
+    return tuple((1, int(part)) if part.isdigit() else (0, part)
+                 for part in parts)
 
 
 def kind_of(path):
