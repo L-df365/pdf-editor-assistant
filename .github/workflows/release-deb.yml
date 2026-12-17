@@ -1,0 +1,67 @@
+name: release-deb
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - CHANGELOG.md
+      - .github/workflows/release-deb.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and check tag
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          HEAD_LINE="$(grep -m1 '^## v' CHANGELOG.md)"
+          VERSION="$(printf '%s' "$HEAD_LINE" | sed -E 's/^## v([0-9.]+).*/\1/')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "Tag v$VERSION already exists, skipping release."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build dependencies
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 python3-pip dpkg-dev
+
+      - name: Build .deb
+        if: steps.ver.outputs.exists == 'false'
+        run: ./build-deb.sh
+
+      - name: Prepare release notes
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          python3 - <<'PY' > release-notes.md
+          import re
+          text = open('CHANGELOG.md', encoding='utf-8').read()
+          m = re.search(r'^## v[\d.]+.*?(?=^## v|\Z)', text, re.M | re.S)
+          print(m.group(0).strip() if m else 'See CHANGELOG.md')
+          PY
+
+      - name: Create GitHub release and upload .deb
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" dist/*.deb \
+            --title "v$VERSION - 首个 deb 包：Debian/麒麟安装包" \
+            --notes-file release-notes.md
